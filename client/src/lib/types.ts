@@ -34,6 +34,13 @@ export interface BusinessDay {
 
 export interface StoreSnapshot {
   mobileEnabled: boolean
+  stockPolicy: {
+    produced: number
+    remaining: number
+    mobileQuota: number
+    depletionRate: number | null
+    reason: 'NO_PRODUCTION' | 'LIMIT_REACHED' | 'NO_WHOLE_UNIT' | null
+  }
   store: { id: number; code: string; name: string; address: string }
   day: BusinessDay | null
   breads: Bread[]

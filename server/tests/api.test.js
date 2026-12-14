@@ -393,3 +393,105 @@ test('OFF 변경과 모바일 접수가 경합해도 지점 잠금 순서대로 
   assert.equal(response.body.error.code, 'MOBILE_DISABLED');
   assert.deepEqual(await snapshot(), { ...before, mobileEnabled: false });
 });
+
+describe('영업일 전체 재고에 따른 모바일 자동 제한', () => {
+  const item = (quantity, index = 0) => ({ breadId: breads[index].id, quantity });
+  const close = () => request(app).post('/api/admin/business-days/close').set(auth()).expect(200);
+
+  async function newDay() {
+    const { day } = await snapshot();
+    if (day.status === 'OPEN') await close();
+    const next = new Date(day.bizDate + 'T00:00:00Z');
+    next.setUTCDate(next.getUTCDate() + 1);
+    await request(app).post('/api/admin/business-days/open').set(auth())
+      .send({ bizDate: next.toISOString().slice(0, 10) }).expect(201);
+    const id = (await snapshot()).day.id;
+    await setMobile(id, true).expect(200);
+    return id;
+  }
+
+  test('생산량 0이면 차단하고 최초 생산 후 수동 ON 유지', async () => {
+    await newDay();
+    const empty = await snapshot();
+    assert.deepEqual(empty.stockPolicy, {
+      produced: 0, remaining: 0, mobileQuota: 0, depletionRate: null, reason: 'NO_PRODUCTION',
+    });
+    assert.equal((await mobileReserve([item(1)]).expect(409)).body.error.code, 'MOBILE_STOCK_LIMIT');
+    await produce(breads[0].id, 5).expect(201);
+    await mobileReserve([item(1)]).expect(201);
+  });
+
+  test('다품목 합산 한도 초과 시 전체 원복, 정확히 80%까지 허용, 재전송 중복 방지', async () => {
+    await newDay();
+    await produce(breads[0].id, 5).expect(201);
+    await produce(breads[1].id, 5).expect(201);
+    await onsiteReserve([item(3), item(3, 1)]).expect(201);
+    const before = await snapshot();
+    assert.equal(before.stockPolicy.mobileQuota, 2);
+    const rejected = await mobileReserve([item(2), item(1, 1)]).expect(409);
+    assert.equal(rejected.body.error.code, 'MOBILE_QUOTA_EXCEEDED');
+    assert.deepEqual(await snapshot(), before);
+    const send = () => request(app).post(S + '/reservations').send({
+      customerName: '고객', phoneLast4: '1234', requestKey: 'b'.repeat(32), items: [item(1), item(1, 1)],
+    }).expect(201);
+    const ticket = (await send()).body;
+    assert.equal((await send()).body.id, ticket.id);
+    assert.deepEqual((await snapshot()).stockPolicy, {
+      produced: 10, remaining: 2, mobileQuota: 0, depletionRate: 80, reason: 'LIMIT_REACHED',
+    });
+    await mobileReserve([item(1)]).expect(409);
+    for (const status of ['CALLED', 'COMPLETED']) {
+      await request(app).patch('/api/admin/tickets/' + ticket.id + '/status').set(auth()).send({ status }).expect(200);
+      const view = (await request(app).get(S + '/tickets/' + ticket.ticketNo).expect(200)).body;
+      assert.equal(view.status, status);
+      assert.equal((await snapshot()).stockPolicy.depletionRate, 80);
+    }
+    await onsiteReserve([item(1)]).expect(201);
+    assert.equal((await snapshot()).stockPolicy.depletionRate, 90);
+    await produce(breads[0].id, 4).expect(201);
+    const reopened = await snapshot();
+    assert.equal(reopened.mobileEnabled, true);
+    assert.equal(reopened.stockPolicy.reason, null);
+    await mobileReserve([item(2)]).expect(201);
+  });
+
+  test('생산 추가 후에도 수동 OFF 및 마감 우선', async () => {
+    const id = await newDay();
+    await produce(breads[0].id, 5).expect(201);
+    await onsiteReserve([item(4)]).expect(201);
+    await setMobile(id, false).expect(200);
+    await produce(breads[1].id, 10).expect(201);
+    assert.equal((await snapshot()).stockPolicy.reason, null);
+    assert.equal((await mobileReserve([item(1)]).expect(409)).body.error.code, 'MOBILE_DISABLED');
+    await setMobile(id, true).expect(200);
+    await close();
+    assert.equal((await snapshot()).mobileEnabled, false);
+    await produce(breads[0].id, 5).expect(409);
+    assert.equal((await mobileReserve([item(1)]).expect(409)).body.error.code, 'BUSINESS_CLOSED');
+    await onsiteReserve([item(1)]).expect(409);
+  });
+
+  test('마지막 모바일 허용량 1개에 동시 요청이 들어와도 한 건만 승인', async () => {
+    await newDay();
+    await produce(breads[0].id, 5).expect(201);
+    await onsiteReserve([item(3)]).expect(201);
+    const pair = await Promise.all([mobileReserve([item(1)]), mobileReserve([item(1)])]);
+    assert.deepEqual(pair.map(r => r.status).sort(), [201, 409]);
+    const result = await snapshot();
+    assert.equal(result.queue.lastTicketNo, 2);
+    assert.equal(result.stockPolicy.remaining, 1);
+    assert.equal(result.stockPolicy.depletionRate, 80);
+  });
+
+  test('80% 미만이라도 한 개를 더하면 초과하는 경우 반올림 없이 제한', async () => {
+    await newDay();
+    await produce(breads[0].id, 4).expect(201);
+    await mobileReserve([item(3)]).expect(201);
+    const { stockPolicy } = await snapshot();
+    assert.equal(stockPolicy.depletionRate, 75);
+    assert.equal(stockPolicy.reason, 'NO_WHOLE_UNIT');
+    await mobileReserve([item(1)]).expect(409);
+    await produce(breads[0].id, 1).expect(201);
+    await mobileReserve([item(1)]).expect(201);
+  });
+});

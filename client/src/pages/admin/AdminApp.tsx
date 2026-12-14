@@ -98,11 +98,29 @@ function AdminShell({ onLogout }: { onLogout: () => void }) {
       <main className="mx-auto max-w-6xl px-5 py-5">
         {dash.error && <div className="mb-4"><ErrorBox message={dash.error} onRetry={dash.refresh} /></div>}
         {!d && !dash.error && <Spinner />}
+        {d?.stockPolicy && <StockSummary dash={d} />}
         {d && tab === 'queue' && <QueueTab dash={d} refresh={dash.refresh} />}
         {d && tab === 'onsite' && <OnsiteTab dash={d} refresh={dash.refresh} />}
         {d && tab === 'inventory' && <InventoryTab dash={d} refresh={dash.refresh} />}
         {tab === 'report' && <ReportTab key={d?.day?.id + "-" + d?.day?.status} currentDate={d?.day?.bizDate} />}
       </main>
+    </div>
+  )
+}
+
+function StockSummary({ dash }: { dash: Dashboard }) {
+  const { produced, remaining, depletionRate, reason } = dash.stockPolicy
+  const notice = dash.day?.status !== 'OPEN' ? '영업 마감'
+    : reason === 'NO_PRODUCTION' ? '자동 제한 · 생산량 0개'
+    : reason === 'LIMIT_REACHED' ? '자동 제한 · 소진율 80% 이상'
+    : reason === 'NO_WHOLE_UNIT' ? '자동 제한 · 1개 예약 시 80% 초과'
+    : dash.mobileEnabled ? '모바일 예약 가능' : '모바일 예약 수동 OFF'
+  return (
+    <div className="tabular mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-cream px-4 py-3 text-sm font-semibold text-brown">
+      <span>총 생산량 {produced}개</span>
+      <span>남은 재고 {remaining}개</span>
+      <span>소진율 {depletionRate === null ? '—' : `${Math.floor(depletionRate * 100) / 100}%`}</span>
+      <span className="text-burgundy">{notice}</span>
     </div>
   )
 }
@@ -123,7 +141,7 @@ function DayControl({ dash, onChanged }: { dash: Dashboard; onChanged: () => voi
     setLoading(true)
     try {
       const { enabled } = await api.setMobile(day.id, !dash.mobileEnabled)
-      toast('success', enabled ? '모바일 예약을 시작했습니다.' : '모바일 예약을 중지했습니다.')
+      toast('success', enabled ? '모바일 예약 수동 설정을 ON으로 변경했습니다.' : '모바일 예약을 중지했습니다.')
     } catch (e) {
       toast('error', e instanceof ApiError ? e.message : '모바일 예약 설정 실패')
     } finally {
@@ -172,7 +190,7 @@ function DayControl({ dash, onChanged }: { dash: Dashboard; onChanged: () => voi
       <button type="button" role="switch" aria-label="모바일 예약" aria-checked={open && dash.mobileEnabled}
         disabled={!open || loading} onClick={toggleMobile}
         className="flex items-center gap-2 rounded-xl border border-sand bg-white px-3 py-2 text-xs font-bold text-brown disabled:opacity-50">
-        모바일 예약 {open && dash.mobileEnabled ? 'ON' : 'OFF'}
+        모바일 수동 허용 {open && dash.mobileEnabled ? 'ON' : 'OFF'}
         <span className={`h-5 w-9 rounded-full p-0.5 transition-colors ${open && dash.mobileEnabled ? 'bg-leaf' : 'bg-brown/40'}`}>
           <span className={`block h-4 w-4 rounded-full bg-white transition-transform ${open && dash.mobileEnabled ? 'translate-x-4' : ''}`} />
         </span>

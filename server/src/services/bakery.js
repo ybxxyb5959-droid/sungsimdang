@@ -33,6 +33,10 @@ export function createBakeryService(db) {
       LEFT JOIN inventory i ON i.bread_id = b.id AND i.business_day_id = ?
       WHERE b.store_id = ? AND b.is_active = 1
       ORDER BY b.sort_order, b.id`),
+    stockTotals: db.prepare(`
+      SELECT COALESCE(SUM(produced_qty), 0) AS produced,
+             COALESCE(SUM(reserved_qty), 0) AS consumed
+      FROM inventory WHERE business_day_id = ?`),
     queueStats: db.prepare(`
       SELECT
         SUM(CASE WHEN status = 'WAITING' THEN 1 ELSE 0 END) AS waiting,
@@ -161,12 +165,26 @@ export function createBakeryService(db) {
     };
   }
 
+  async function stockPolicy(day) {
+    // 수령 완료도 이미 예약한 수량에 포함된다. 비율 표시의 반올림은 승인에 사용하지 않는다.
+    const { produced, consumed } = await q.stockTotals.get(day?.id ?? -1);
+    const mobileQuota = Math.max(0, Math.floor(produced * 4 / 5) - consumed);
+    const reason = !produced ? 'NO_PRODUCTION'
+      : consumed * 5 >= produced * 4 ? 'LIMIT_REACHED'
+      : !mobileQuota ? 'NO_WHOLE_UNIT' : null;
+    return {
+      produced, remaining: produced - consumed, mobileQuota, reason,
+      depletionRate: produced ? consumed * 100 / produced : null,
+    };
+  }
+
   async function getStoreSnapshot(storeId) {
     const store = await q.storeById.get(storeId);
     const day = await currentDay(storeId);
     return {
       store: { id: store.id, code: store.code, name: store.name, address: store.address },
       mobileEnabled: day?.mobile_enabled === 1,
+      stockPolicy: await stockPolicy(day),
       day: day ? { id: day.id, bizDate: day.biz_date, status: day.status, openedAt: day.opened_at, closedAt: day.closed_at } : null,
       breads: await getBreads(storeId, day),
       queue: await getQueueSummary(day),
@@ -207,6 +225,12 @@ export function createBakeryService(db) {
       }
     }
 
+    // 지점 행을 잠근 뒤 동일한 연결에서 확인한다. 이미 처리한 요청은 위에서 반환한다.
+    const policy = input.channel === 'MOBILE' ? await stockPolicy(day) : null;
+    if (policy?.reason) {
+      throw conflict('MOBILE_STOCK_LIMIT', '현장 고객의 구매 기회 보장을 위해 모바일 예약이 일시 제한되었습니다. 추가 생산 후 재개됩니다.');
+    }
+
     // 같은 빵이 여러 번 들어오면 합산
     const merged = new Map();
     for (const it of input.items) merged.set(it.breadId, (merged.get(it.breadId) || 0) + it.quantity);
@@ -230,6 +254,10 @@ export function createBakeryService(db) {
       lines.push({ breadId, name: bread.name, quantity, unitPrice: bread.price });
     }
 
+    // 개별 품목 오류를 우선 반환하고 한도 초과 시 모든 품목 차감을 롤백한다.
+    if (policy && lines.reduce((sum, line) => sum + line.quantity, 0) > policy.mobileQuota) {
+      throw conflict('MOBILE_QUOTA_EXCEEDED', `현재 모바일로 총 ${policy.mobileQuota}개까지 예약할 수 있습니다.`);
+    }
     const row = await w.nextTicketNo.run(day.id);
     if (!row.affectedRows) throw conflict('BUSINESS_CLOSED', '영업이 마감되었습니다.');
     const ticketNo = day.last_ticket_no + 1;

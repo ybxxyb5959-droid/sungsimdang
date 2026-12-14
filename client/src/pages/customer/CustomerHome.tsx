@@ -14,10 +14,22 @@ export default function CustomerHome() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const myTicket = loadMyTicket(data?.day?.bizDate)
 
+  const isOpen = data?.day?.status === 'OPEN'
+  const quota = data?.stockPolicy?.mobileQuota ?? 0
+  const canReserve = isOpen && data.mobileEnabled && quota > 0
+
+  const selected = useMemo(
+    () => (data?.breads ?? []).filter((b) => (cart[b.id] ?? 0) > 0).map((b) => ({ bread: b, qty: cart[b.id] })),
+    [data, cart],
+  )
+  const totalQty = selected.reduce((a, s) => a + s.qty, 0)
+  const totalAmount = selected.reduce((a, s) => a + s.qty * s.bread.price, 0)
+  const overQuota = totalQty > quota
+
   // 폴링으로 남은 수량이 줄어들면 장바구니 수량도 자동 보정
   useEffect(() => {
     if (!data) return
-    if (!data.mobileEnabled || data.day?.status !== 'OPEN' || data.breads.every(b => !b.remaining || !cart[b.id])) setSheetOpen(false)
+    if (!canReserve || overQuota || data.breads.every(b => !b.remaining || !cart[b.id])) setSheetOpen(false)
     setCart((c) => {
       let changed = false
       const next = { ...c }
@@ -27,16 +39,7 @@ export default function CustomerHome() {
       }
       return changed ? next : c
     })
-  }, [data, cart])
-
-  const selected = useMemo(
-    () => (data?.breads ?? []).filter((b) => (cart[b.id] ?? 0) > 0).map((b) => ({ bread: b, qty: cart[b.id] })),
-    [data, cart],
-  )
-  const totalQty = selected.reduce((a, s) => a + s.qty, 0)
-  const totalAmount = selected.reduce((a, s) => a + s.qty * s.bread.price, 0)
-  const isOpen = data?.day?.status === 'OPEN'
-  const canReserve = isOpen && data.mobileEnabled
+  }, [data, cart, canReserve, overQuota])
 
   return (
     <div className="mx-auto min-h-dvh max-w-md pb-32">
@@ -58,7 +61,9 @@ export default function CustomerHome() {
           <>
             {isOpen && !canReserve && (
               <p role="status" className="rounded-2xl bg-cream px-4 py-3 text-sm font-semibold text-brown ring-1 ring-sand">
-                현재 현장 고객 우선 접수 중입니다. 모바일 예약은 우선 접수 종료 후 시작됩니다.
+                {data.mobileEnabled
+                  ? '현장 고객의 구매 기회 보장을 위해 모바일 예약이 일시 제한되었습니다. 추가 생산 후 재개됩니다.'
+                  : '현재 현장 고객 우선 접수 중입니다. 모바일 예약은 우선 접수 종료 후 시작됩니다.'}
               </p>
             )}
             {!isOpen && (
@@ -111,17 +116,17 @@ export default function CustomerHome() {
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-sand bg-white/95 backdrop-blur">
           <div className="mx-auto flex max-w-md items-center gap-3 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-brown/80">{totalQty > 0 ? `${totalQty}개 선택` : '빵을 선택하세요'}</p>
+              <p className="text-xs text-brown/80">{canReserve && overQuota ? `모바일 총 ${quota}개까지 가능` : totalQty > 0 ? `${totalQty}개 선택` : '빵을 선택하세요'}</p>
               <p className="tabular text-lg font-extrabold">{won(totalAmount)}</p>
             </div>
-            <Button className="h-12 px-5 text-base" disabled={!canReserve || totalQty === 0} onClick={() => setSheetOpen(true)}>
+            <Button className="h-12 px-5 text-base" disabled={!canReserve || overQuota || totalQty === 0} onClick={() => setSheetOpen(true)}>
               <ShoppingBag className="h-5 w-5" /> 예약하고 번호 받기
             </Button>
           </div>
         </div>
       )}
 
-      {sheetOpen && data && canReserve && totalQty > 0 && (
+      {sheetOpen && data && canReserve && !overQuota && totalQty > 0 && (
         <ReserveSheet
           items={selected}
           total={totalAmount}
