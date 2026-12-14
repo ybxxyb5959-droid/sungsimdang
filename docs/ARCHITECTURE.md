@@ -8,7 +8,7 @@
 flowchart LR
     C["손님 휴대폰<br/>/customer"] -->|"HTTP :80"| EIP
     S["직원·운영자 PC<br/>/admin"] -->|"HTTP :80"| EIP
-    subgraph AWS["AWS 서울 리전 ap-northeast-2"]
+    subgraph AWS["AWS 시드니 리전 ap-southeast-2"]
       subgraph VPC["VPC · Public Subnet"]
         EIP(("Elastic IP"))
         subgraph SG["Security Group: 80 전체 · 22 내 IP"]

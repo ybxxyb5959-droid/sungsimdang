@@ -1,7 +1,7 @@
 # EC2 배포 가이드 (약 20분)
 
 ## 1. EC2 생성 (AWS 콘솔)
-1. 리전: **서울 ap-northeast-2**
+1. 리전: **시드니 ap-southeast-2** (다른 리전도 무방)
 2. EC2 → 인스턴스 시작
    - 이름 `breadturn`, AMI **Ubuntu Server 24.04 LTS**, 유형 **t3.small** (t2.micro도 동작, 빌드가 느림)
    - 키 페어 생성(.pem 다운로드)

@@ -29,10 +29,10 @@
 
   <!-- AWS cloud -->
   <rect x="300" y="100" width="860" height="540" rx="18" fill="none" stroke="#b9824a" stroke-width="2" stroke-dasharray="8 6"/>
-  <text x="322" y="128" font-size="15" font-weight="800" fill="#b9824a">AWS Cloud · 서울 리전 (ap-northeast-2)</text>
+  <text x="322" y="128" font-size="15" font-weight="800" fill="#b9824a">AWS Cloud · 시드니 리전 (ap-southeast-2)</text>
 
   <rect x="330" y="145" width="800" height="470" rx="14" fill="#f3e9d7" stroke="#6b4423" stroke-width="1.5"/>
-  <text x="350" y="172" font-size="14" font-weight="700" fill="#6b4423">VPC (default) · Public Subnet (ap-northeast-2a)</text>
+  <text x="350" y="172" font-size="14" font-weight="700" fill="#6b4423">VPC (default) · Public Subnet (ap-southeast-2a)</text>
 
   <!-- Security group -->
   <rect x="360" y="190" width="560" height="400" rx="12" fill="none" stroke="#7a1f2b" stroke-width="2" stroke-dasharray="5 4"/>
