@@ -10,41 +10,40 @@ export const DEFAULT_BREADS = [
 
 /** 기본 데이터 생성 (멱등: 이미 있으면 건너뜀) */
 export function seed(db, config, { demoProduction = false } = {}) {
-  const tx = db.transaction(() => {
-    let store = db.prepare('SELECT * FROM stores WHERE code = ?').get(config.defaultStoreCode);
+  return db.transaction(async () => {
+    let store = await db.prepare('SELECT * FROM stores WHERE code = ?').get(config.defaultStoreCode);
     if (!store) {
-      db.prepare('INSERT INTO stores (code, name, address) VALUES (?, ?, ?)')
+      await db.prepare('INSERT INTO stores (code, name, address) VALUES (?, ?, ?)')
         .run(config.defaultStoreCode, '성심당 대전 본점', '대전 중구 대종로480번길 15');
-      store = db.prepare('SELECT * FROM stores WHERE code = ?').get(config.defaultStoreCode);
+      store = await db.prepare('SELECT * FROM stores WHERE code = ?').get(config.defaultStoreCode);
     }
-    const insBread = db.prepare(`INSERT OR IGNORE INTO breads (store_id, name, description, price, image_url, max_per_order, sort_order)
+    const insBread = db.prepare(`INSERT IGNORE INTO breads (store_id, name, description, price, image_url, max_per_order, sort_order)
       VALUES (?, ?, ?, ?, ?, ?, ?)`);
-    DEFAULT_BREADS.forEach((b, i) => insBread.run(store.id, b.name, b.description, b.price, b.image, b.max, i + 1));
+    for (const [i, b] of DEFAULT_BREADS.entries()) await insBread.run(store.id, b.name, b.description, b.price, b.image, b.max, i + 1);
 
-    if (!db.prepare('SELECT 1 FROM admins WHERE username = ?').get(config.adminUsername)) {
-      db.prepare('INSERT INTO admins (store_id, username, password_hash) VALUES (?, ?, ?)')
+    if (!await db.prepare('SELECT 1 FROM admins WHERE username = ?').get(config.adminUsername)) {
+      await db.prepare('INSERT INTO admins (store_id, username, password_hash) VALUES (?, ?, ?)')
         .run(store.id, config.adminUsername, bcrypt.hashSync(config.adminPassword, 10));
     }
 
     // 영업일이 하나도 없으면 오늘 영업일을 연다
-    const anyDay = db.prepare('SELECT 1 FROM business_days WHERE store_id = ?').get(store.id);
+    const anyDay = await db.prepare('SELECT 1 FROM business_days WHERE store_id = ?').get(store.id);
     if (!anyDay) {
-      const { lastInsertRowid: dayId } = db.prepare("INSERT INTO business_days (store_id, biz_date, status) VALUES (?, ?, 'OPEN')")
+      const { insertId: dayId } = await db.prepare("INSERT INTO business_days (store_id, biz_date, status) VALUES (?, ?, 'OPEN')")
         .run(store.id, todaySeoul());
-      const breads = db.prepare('SELECT id FROM breads WHERE store_id = ? ORDER BY sort_order, id').all(store.id);
+      const breads = await db.prepare('SELECT id FROM breads WHERE store_id = ? ORDER BY sort_order, id').all(store.id);
       for (const b of breads) {
-        db.prepare('INSERT OR IGNORE INTO inventory (business_day_id, bread_id, store_id) VALUES (?, ?, ?)').run(dayId, b.id, store.id);
+        await db.prepare('INSERT IGNORE INTO inventory (business_day_id, bread_id, store_id) VALUES (?, ?, ?)').run(dayId, b.id, store.id);
       }
       if (demoProduction) {
         const qty = [30, 20, 12, 8];
-        breads.forEach((b, i) => {
-          db.prepare('INSERT INTO production_batches (store_id, business_day_id, bread_id, round_no, quantity, created_by) VALUES (?, ?, ?, 1, ?, ?)')
+        for (const [i, b] of breads.entries()) {
+          await db.prepare('INSERT INTO production_batches (store_id, business_day_id, bread_id, round_no, quantity, created_by) VALUES (?, ?, ?, 1, ?, ?)')
             .run(store.id, dayId, b.id, qty[i] ?? 10, 'seed');
-          db.prepare('UPDATE inventory SET produced_qty = produced_qty + ? WHERE business_day_id = ? AND bread_id = ?').run(qty[i] ?? 10, dayId, b.id);
-        });
+          await db.prepare('UPDATE inventory SET produced_qty = produced_qty + ? WHERE business_day_id = ? AND bread_id = ?').run(qty[i] ?? 10, dayId, b.id);
+        }
       }
     }
     return store;
   });
-  return tx();
 }

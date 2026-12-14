@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # 빵차례 EC2(Ubuntu 26.04) 배포 스크립트
 # 사용법 (EC2 접속 후, 저장소 루트에서):  bash deploy/setup-ec2.sh
-# 기본 저장소: 루트 EBS의 /data/breadturn
+# 신규 서버 전용. 기존 서버는 migrate-rds.sh 실행.
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DATA_DIR=/data/breadturn
-
+if ! grep -q '^DB_HOST=.' "$APP_DIR/server/.env"; then
+  echo '신규 설치는 server/.env.example을 참고해 server/.env를 먼저 구성하세요. 기존 배포는 bash deploy/migrate-rds.sh 실행.'
+  exit 1
+fi
 echo "== 1. 패키지 설치 (Node.js 22, Nginx, 빌드 도구)"
 sudo apt-get update
-sudo apt-get install -y ca-certificates curl openssl nginx build-essential python3 sqlite3
+sudo apt-get install -y ca-certificates curl openssl nginx build-essential python3
 if ! node -e 'const [major,minor]=process.versions.node.split(".").map(Number); process.exit(major===22 && minor>=13 ? 0 : 1)' 2>/dev/null || ! command -v npm >/dev/null; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
   sudo apt-get install -y nodejs
@@ -17,32 +19,10 @@ node -e 'if (!/^22\.(1[3-9]|[2-9]\d)\./.test(process.versions.node)) throw Error
 sudo npm install -g pm2@6 --no-audit
 export npm_config_jobs=1 GOMAXPROCS=2 RAYON_NUM_THREADS=2
 
-echo "== 2. 데이터/로그 디렉터리"
-if ! mountpoint -q /data; then
-  echo "[경고] /data 가 별도 EBS 볼륨으로 마운트되어 있지 않습니다. 루트 EBS에 저장됩니다."
-fi
-sudo mkdir -p "$DATA_DIR" /var/log/breadturn
-sudo chown -R "$USER":"$USER" "$DATA_DIR" /var/log/breadturn
-
-echo "== 3. 서버 설치 + .env"
+sudo mkdir -p /var/log/breadturn
+sudo chown "$USER":"$USER" /var/log/breadturn
 cd "$APP_DIR/server"
 npm ci --omit=dev
-if [ ! -f .env ]; then
-  IFS= read -rs -p "관리자 비밀번호 (영문/숫자/특수문자 12~72자, 작은따옴표 제외): " ADMIN_PW
-  echo
-  if [[ "$ADMIN_PW" == *"'"* || "$ADMIN_PW" == "breadturn1234" ]] || ! LC_ALL=C grep -Eq '^[!-~]{12,72}$' <<<"$ADMIN_PW"; then
-    echo "비밀번호 조건을 확인하고 다시 실행하세요." >&2
-    exit 1
-  fi
-  secret=$(openssl rand -hex 32)
-  tmp=$(mktemp .env.XXXXXX)
-  {
-    grep -Ev '^(JWT_SECRET|ADMIN_PASSWORD|DB_PATH)=' .env.example
-    printf "JWT_SECRET=%s\nDB_PATH=%s/breadturn.db\nADMIN_PASSWORD='%s'\n" "$secret" "$DATA_DIR" "$ADMIN_PW"
-  } > "$tmp"
-  mv "$tmp" .env
-  unset ADMIN_PW secret
-fi
 chmod 600 .env
 npm run db:init
 

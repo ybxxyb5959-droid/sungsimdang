@@ -1,46 +1,38 @@
-# EC2 배포 가이드
+# 기존 EC2를 Amazon RDS MySQL로 전환
 
-대상은 시드니(ap-southeast-2) bread-turn, t3.small(2 vCPU, 2 GiB), Ubuntu 26.04.1 LTS, 루트 EBS다. 별도 볼륨 포맷이나 마운트는 필요 없다. 현재 퍼블릭 IPv4는 3.24.180.124이며 중지 후 시작하면 바뀔 수 있다.
+## AWS 콘솔에서 먼저 준비
 
-## 1. 배포 전
+1. 시드니(ap-southeast-2)에서 EC2 bread-turn의 VPC ID와 보안 그룹 ID를 확인한다. 같은 VPC에 두 가용 영역 이상의 서브넷을 포함하는 DB 서브넷 그룹을 준비한다. 가능하면 프라이빗 서브넷을 사용한다.
+2. Amazon RDS에서 MySQL 8.4 또는 8.0.16 이상을 선택한다. 실습용 Single-AZ 소형 인스턴스를 사용할 수 있다. 비용과 실습 계정 제한을 확인한다.
+3. EC2와 같은 VPC, 퍼블릭 액세스 **아니요**, 포트 3306으로 설정한다. DB 보안 그룹의 MySQL 인바운드 소스는 **EC2 보안 그룹 ID 하나**로 제한한다. 연결된 다른 보안 그룹에도 광범위한 허용 규칙이 없는지 확인한다. EC2 아웃바운드에서 DB에 접근할 수 있어야 한다. EC2 인바운드에 3306이나 4000을 열 필요가 없다.
+4. RDS 상태가 Available이 되면 엔드포인트, 사용자명, 암호를 준비한다. 초기 DB 이름은 생략 가능하다. 초기화 계정에는 대상 DB와 테이블 생성 및 읽기·쓰기 권한이 필요하다. 운영 시 별도 최소 권한 계정을 권장한다.
+5. EC2에서 npm 레지스트리와 AWS RDS 인증서 배포 사이트로 HTTPS 연결이 필요하다. EC2에 MySQL 서버를 설치하지 않는다.
 
-- 보안 그룹에서 80은 시연 대상에게 열고 22는 본인 IP로 제한한다. 4000은 열지 않는다.
-- ubuntu 사용자로 접속한 뒤 아래 명령을 실행한다. 루트 파일시스템은 약 6.61GB이므로 패키지 설치와 빌드를 위한 여유 공간을 확인한다.
-- 비공개 저장소라면 Git 인증 프롬프트에서 본인 계정과 읽기 권한 토큰을 사용한다. URL에 토큰을 넣지 않는다.
+## 최초 전환
+
+기존 Ubuntu 26.04.1, t3.small, Node.js 22, PM2, Nginx 배포 기준이다. 짧은 점검 시간을 확보한다. 기존 서비스 프로세스가 실행 중인 상태에서 시작하며 전환 전 PM2를 재시작하지 않는다.
 
 ```bash
+cd /home/ubuntu/breadturn
 df -h /
-free -h
-cd ~
-git clone --branch main --single-branch https://github.com/ybxxyb5959-droid/sungsimdang.git breadturn
-cd ~/breadturn
-bash deploy/setup-ec2.sh
+git status --short --branch
+git pull --ff-only origin main && bash deploy/migrate-rds.sh
 ```
 
-## 2. 설치 동작
+- 엔드포인트는 포트와 프로토콜을 제외한 호스트명만 입력한다. 포트는 Enter로 3306, DB 이름은 Enter로 breadturn을 사용한다. 다른 서비스와 공유하지 않는 새 DB를 사용한다.
+- 비밀번호는 숨김 프롬프트에서 입력한다. 기존 관리자 로그인용 비밀번호와 별개다. 이전 여부는 Enter 또는 Y로 기존 자료 전체 이전, n으로 새 영업일과 재고 0부터 시작한다.
+- 기존 .env, 서비스 복구용 코드와 일관된 DB 사본이 ~/.breadturn/backup.* 아래에 보관된다. 백업과 .env에는 민감정보가 있으므로 공유하지 않는다. 원본 SQLite 파일은 보존하고 전환 이후 운영 데이터는 RDS에서만 읽고 쓴다.
+- 인증서, 연결, 테이블, 빈 DB 여부, 의존성, 빌드를 먼저 확인한다. PM2를 잠시 멈추고 최종 백업 후 이전한다. 데이터 복사와 건수 검증은 한 트랜잭션으로 실행한다. DDL은 MySQL 특성상 별도 커밋된다.
+- 입력 오류나 연결 실패 시 먼저 RDS 상태·VPC·보안 그룹·DNS·계정·인증서를 확인한다. 전환 전 실패 시 설정 파일이 바뀌지 않는다. 중단 이후 헬스체크까지 실패하면 백업 코드로 PM2 복구를 시도한다. pm2 status 및 헬스체크를 확인한다. 이전된 데이터가 남은 경우 덮어쓰지 않으므로 별도 새 DB 이름으로 재시도한다.
+- 성공 후 기존 DB와 RDS 사이에 자동 동기화는 없다. 이후 재배포는 bash deploy/redeploy.sh 를 사용한다. RDS 자동 백업 보존 기간을 콘솔에서 확인한다.
 
-Node.js 22.13 이상 22.x, PM2 6, Nginx와 빌드 도구를 설치한다. 서버는 npm ci --omit=dev, 클라이언트는 npm ci 및 npm run build를 사용한다. 기존 Nginx 기본 사이트 링크를 해제하므로 이 프로젝트 전용 서버에서 실행한다.
-
-첫 실행 시 admin 비밀번호를 입력한다. 공백과 작은따옴표를 제외한 출력 가능한 ASCII 12~72자다. JWT 키는 자동 생성한다. server/.env(권한 600)에 초기 비밀번호와 키가 보관된다. 기존 파일과 DB 계정은 재실행해도 덮어쓰지 않는다. 기존 계정의 비밀번호는 .env 수정만으로 바뀌지 않는다. HTTP 시연에서는 전용 비밀번호와 가상 고객 정보를 사용하고 실제 운영 전 HTTPS를 적용한다.
-
-SQLite는 /data/breadturn/breadturn.db에 저장한다. 최초 실행 시 한국 날짜로 영업일이 열리고 빵 4종의 재고는 0이다. 관리자 화면에서 생산량을 등록한다. 영업일은 직원이 마감하고 새 날짜로 시작한다. 같은 날짜는 다시 열 수 없으므로 마감 시연은 마지막에 한다.
-
-## 3. 확인과 재배포
+## 배포 확인
 
 ```bash
-sudo nginx -t
 pm2 status
-systemctl is-enabled pm2-ubuntu
+sudo nginx -t
 curl -fsS http://127.0.0.1/api/health
-sudo ss -lntp | grep ':4000'
+curl -fsS http://127.0.0.1/api/stores/DJ-MAIN
 ```
 
-배포 후 http://3.24.180.124/customer 및 http://3.24.180.124/admin 에서 확인한다. 4000은 127.0.0.1에만 바인딩되어야 한다. 502가 계속되면 pm2 logs breadturn-api --lines 30 및 Nginx 오류 로그를 확인한다.
-
-```bash
-cd ~/breadturn
-sqlite3 /data/breadturn/breadturn.db ".backup '/data/breadturn/backup-$(date +%Y%m%d-%H%M%S).db'"
-bash deploy/redeploy.sh
-```
-
-재배포는 fast-forward 업데이트, 빌드, 스키마 확인, 정적 파일 복사와 PM2 재기동 순서로 진행한다. 운영 DB에 db:reset을 실행하지 않는다. 루트 EBS는 재부팅 시 유지되지만 인스턴스 종료 시 삭제될 수 있다. 중요 데이터는 별도 저장소에도 백업하고 디스크와 PM2 로그 용량을 점검한다.
+http://3.24.180.124/customer 와 http://3.24.180.124/admin 을 새로고침한다. 기존 관리자 계정 및 이력, 예약, 호출 알림, 수령 완료를 확인한다. 3초 폴링이 작동하도록 고객 대기표를 열어 둔다. HTTP 시연에는 시험 전용 계정과 가상 고객 정보만 사용한다. 실제 운영 전 HTTPS를 적용한다.

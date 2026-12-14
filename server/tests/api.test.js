@@ -1,17 +1,18 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import mysql from 'mysql2/promise';
 import request from 'supertest';
-import { openDb } from '../src/db.js';
+import { openDb, initialize, settings } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { seed } from '../src/seed.js';
 import { createBakeryService } from '../src/services/bakery.js';
 
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'breadturn-test-'));
+const options = settings({
+  DB_HOST: '127.0.0.1', DB_PORT: process.env.TEST_DB_PORT, DB_USER: process.env.TEST_DB_USER || 'root',
+  DB_PASSWORD: process.env.TEST_DB_PASSWORD, DB_NAME: 'breadturn_test_' + randomBytes(8).toString('hex'),
+});
 const config = {
-  dbPath: path.join(tmpDir, 'test.db'),
   jwtSecret: 'test-secret',
   adminUsername: 'admin',
   adminPassword: 'pw1234',
@@ -35,15 +36,18 @@ const onsiteReserve = (items) => request(app).post(`${S}/reservations`).set(auth
 const stockOf = async (breadId) => (await request(app).get(S)).body.breads.find((b) => b.id === breadId);
 
 before(async () => {
-  db = openDb(config.dbPath);
-  seed(db, config);
+  await initialize(options);
+  db = openDb(options);
+  await seed(db, config);
   app = createApp(db, config);
   token = await login();
   breads = (await request(app).get(S)).body.breads;
 });
-after(() => {
-  db.close();
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+after(async () => {
+  await db.close();
+  const conn = await mysql.createConnection(options);
+  try { await conn.query('DROP DATABASE ' + mysql.escapeId(options.database)); }
+  finally { await conn.end(); }
 });
 
 describe('기본 동작', () => {
@@ -100,20 +104,19 @@ describe('시험 요구 테스트', () => {
     assert.equal(s.soldOut, true);
   });
 
-  test('1-b) 별도 DB 연결 2개(다중 프로세스 가정)에서도 초과 예약 불가', () => {
-    const db2 = openDb(config.dbPath);
+  test('1-b) 별도 DB 연결 2개(다중 프로세스 가정)에서도 초과 예약 불가', async () => {
+    const db2 = openDb(options);
     const svc1 = createBakeryService(db);
     const svc2 = createBakeryService(db2);
-    const storeId = svc1.getStore('DJ-MAIN').id;
+    const storeId = (await svc1.getStore('DJ-MAIN')).id;
     const b = breads[2];
-    svc1.addProduction(storeId, b.id, 1, 't');
+    await svc1.addProduction(storeId, b.id, 1, 't');
     const input = { channel: 'MOBILE', customerName: 'X', phoneLast4: '0000', items: [{ breadId: b.id, quantity: 1 }] };
-    const results = [svc1, svc2].map((s) => {
-      try { return s.createReservation(storeId, input).ticketNo; } catch (e) { return e.code; }
-    });
+    const results = await Promise.all([svc1, svc2].map(async (s) => {
+      try { return (await s.createReservation(storeId, input)).ticketNo; } catch (e) { return e.code; }
+    })).finally(() => db2.close());
     assert.equal(results.filter((r) => typeof r === 'number').length, 1);
     assert.ok(results.includes('SOLD_OUT'));
-    db2.close();
   });
 
   test('2) 현장·모바일 대기번호는 하나의 순번으로 중복 없이 발급', async () => {
@@ -187,9 +190,9 @@ describe('시험 요구 테스트', () => {
 
   test('5) 서버 재시작(DB 재연결) 후 데이터 유지', async () => {
     const before = (await request(app).get('/api/admin/dashboard').set(auth())).body;
-    db.close();
-    db = openDb(config.dbPath);
-    seed(db, config); // 재시작 시 seed 가 데이터를 덮어쓰지 않아야 함
+    await db.close();
+    db = openDb(options);
+    await seed(db, config); // 재시작 시 seed 가 데이터를 덮어쓰지 않아야 함
     app = createApp(db, config);
     const after = (await request(app).get('/api/admin/dashboard').set(auth())).body;
     assert.equal(after.tickets.length, before.tickets.length);

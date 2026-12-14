@@ -1,6 +1,6 @@
 export const won = (n: number) => `${n.toLocaleString('ko-KR')}원`
 
-/** SQLite datetime('now') 는 UTC → 한국시간 HH:MM 표기 */
+/** MySQL UTC_TIMESTAMP() 는 UTC → 한국시간 HH:MM 표기 */
 export function timeKST(s: string | null | undefined) {
   if (!s) return '-'
   const d = new Date(s.replace(' ', 'T') + 'Z')

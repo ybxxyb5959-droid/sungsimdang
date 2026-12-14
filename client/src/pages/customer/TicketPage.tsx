@@ -1,3 +1,4 @@
+import CallToast from "./CallToast"
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BellRing, Check, CreditCard, PartyPopper, RefreshCw, Users } from 'lucide-react'
 import { api } from '../../lib/api'
@@ -25,6 +26,7 @@ export default function TicketPage() {
 
   return (
     <div className="mx-auto min-h-dvh max-w-md px-5 pb-10">
+      {t && !closed && <CallToast key={t.bizDate + ":" + t.ticketNo} ticketNo={t.ticketNo} bizDate={t.bizDate} status={t.status} />}
       <header className="flex items-center justify-between py-3">
         <Link to="/customer" className="flex items-center gap-1 text-sm font-semibold text-brown"><ArrowLeft className="h-4 w-4" />빵 목록</Link>
         <button onClick={refresh} className="flex items-center gap-1 text-xs text-brown/70"><RefreshCw className="h-3.5 w-3.5" />{updatedAt ? updatedAt.toLocaleTimeString('ko-KR', { hour12: false }) : ''}</button>

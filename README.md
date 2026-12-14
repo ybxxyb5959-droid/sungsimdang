@@ -14,8 +14,8 @@
 
 ## 기술 스택
 - Frontend: React 19, Vite, TypeScript, Tailwind CSS v4, Lucide 아이콘, React Router
-- Backend: Node.js 22, Express 5, better-sqlite3(SQLite), zod(입력 검증), JWT + bcrypt(관리자 인증)
-- Infra: AWS 시드니(ap-southeast-2) EC2(t3.small, Ubuntu 26.04.1) + Nginx + PM2, SQLite 파일은 루트 EBS(`/data/breadturn`)에 저장
+- Backend: Node.js 22, Express 5, mysql2/promise 및 InnoDB, zod(입력 검증), JWT + bcrypt(관리자 인증)
+- Infra: AWS 시드니(ap-southeast-2) EC2(t3.small, Ubuntu 26.04.1) + Nginx + PM2, 같은 VPC의 Private Amazon RDS MySQL 8.4/8.0 (TLS, TCP 3306)
 
 ## 필수 기능 매핑
 
@@ -26,7 +26,7 @@
 | 3. 통합 대기열 관리 | 두 경로를 번호순 한 목록으로, 대기 → 호출 → 수령 완료 |
 | 4. 손님 상태 조회 | 대기번호로 상태 + 내 앞 대기 인원 + 현재 호출 번호 (3초 자동 갱신) |
 | 5. 영업 종료 후 내역 | 영업일별 빵별 생산/예약/수령/잔여 수량 + 대기번호별 최종 상태 |
-| 6. 데이터 저장 | SQLite 파일(EBS). 서버 재시작·재부팅 후 유지 |
+| 6. 데이터 저장 | Amazon RDS MySQL에 저장. EC2와 별도로 유지 |
 | 결제 | 실제 결제 없음. 현장 결제 예정 금액 표시 → 수령 완료 시 `PAID` 로 흐름 기록 |
 
 ## 폴더 구조
@@ -46,8 +46,14 @@ ecosystem.config.cjs    PM2 설정
 docs/                   구성도, 배포 가이드, 발표 자료
 ```
 
+## 기존 EC2 전환
+
+[배포 가이드](docs/DEPLOY.md)에 따라 시드니 RDS를 준비한 뒤 기존 저장소에서 `git pull --ff-only origin main && bash deploy/migrate-rds.sh`를 실행한다. 초기 영업일, 대기표, 관리자 계정 및 JWT 키를 보존하려면 이전 질문에서 Enter를 누른다.
+
+고객 대기표는 3초 간격으로 조회한다. 대기에서 호출로 바뀌면 영업일과 번호를 기준으로 한 번만 알림을 표시한다. 5.5초 후 알림이 사라져도 수령 안내가 남는다. 백그라운드 푸시는 사용하지 않는다.
+
 ## 로컬 실행
-Node.js 22.13 이상 22.x 사용. 데모 수량은 최초 영업일 생성 시에만 등록된다.
+Node.js 22.13 이상 22.x와 로컬 MySQL 8.0.16 이상을 사용한다. server/.env에 NODE_ENV=development, DB_HOST=127.0.0.1, DB_PORT=3306, DB_USER, DB_PASSWORD, DB_NAME을 지정한다. 로컬 루프백에서는 DB_CA 생략이 가능하다. 데모 수량은 최초 영업일 생성 시에만 등록된다.
 ```bash
 cd server && npm ci && npm run db:init -- --demo   # 기본 데이터 + 1회차 데모 생산량
 npm run dev                                    # API :4000
@@ -58,13 +64,14 @@ cd client && npm ci && npm run dev        # http://localhost:5173/customer , /ad
 기본 관리자: `admin` / `breadturn1234` (운영에서는 `.env`의 `ADMIN_PASSWORD`로 변경)
 
 ## 테스트
+로컬 127.0.0.1 전용이며 TEST_DB_USER, TEST_DB_PASSWORD, TEST_DB_PORT 환경변수를 사용한다. 계정은 무작위 이름의 테스트 DB 생성·삭제 권한이 필요하다. 운영 DB 설정은 사용하지 않는다.
 ```bash
 cd server && npm test
 ```
 | 테스트 | 검증 내용 |
 |---|---|
 | 1) 마지막 재고 1개 동시 2건 | 1건만 201, 1건 409 SOLD_OUT, 잔여 0 |
-| 1-b) DB 연결 2개 | 두 연결에서 순차 요청 시 초과 예약 없음 |
+| 1-b) DB 연결 2개 | 두 독립 풀에서 동시 요청 시 초과 예약 없음 |
 | 2) 대기번호 중복 방지 | 모바일·현장 10건 동시 → 1~10 빈틈·중복 없음 |
 | 3) 전체 롤백 | 빵 2종 중 1종 부족 → 다른 빵 재고·대기번호 모두 원복 |
 | 4) 상태 변경 | 대기→호출→수령완료, 건너뛰기/역행 409, 앞 대기 인원 감소 |

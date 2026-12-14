@@ -5,7 +5,7 @@ module.exports = {
       name: 'breadturn-api',
       cwd: __dirname + '/server',
       script: 'src/index.js',
-      instances: 1,            // SQLite 단일 writer → 1개 프로세스 (fork 모드)
+      instances: 1,            // EC2 메모리와 풀 크기를 고려해 1개 프로세스 (fork 모드)
       exec_mode: 'fork',
       autorestart: true,       // 죽으면 자동 재시작
       max_memory_restart: '300M',

@@ -9,23 +9,25 @@ flowchart LR
     C["손님 휴대폰<br/>/customer"] -->|"Internet · HTTP :80"| PUBLIC
     S["직원·운영자 PC<br/>/admin"] -->|"Internet · HTTP :80"| PUBLIC
     subgraph AWS["AWS 시드니 리전 ap-southeast-2"]
-      subgraph VPC["VPC · Public Subnet"]
+      subgraph VPC["동일 VPC"]
         PUBLIC(("Public IPv4"))
-        subgraph SG["Security Group: 80 전체 · 22 내 IP 권장"]
+        subgraph SG["Public Subnet · EC2 SG: 80 전체 · 22 내 IP 권장"]
           subgraph EC2["EC2 Ubuntu 26.04.1 (t3.small)"]
             NG["Nginx :80<br/>정적 파일 + /api 프록시"]
             FE["React 빌드<br/>/var/www/breadturn"]
             PM2["PM2"] --> API["Node.js Express<br/>127.0.0.1:4000"]
             NG --> FE
             NG -->|"/api"| API
-            API --> DRV["better-sqlite3<br/>WAL · BEGIN IMMEDIATE"]
+            API --> DRV["mysql2/promise<br/>연결 풀 최대 8개"]
           end
         end
         PUBLIC --> NG
-        EBS[("루트 EBS → /data/breadturn<br/>breadturn.db")]
+        subgraph PRIVATE["Private DB · 퍼블릭 액세스 비활성화"]
+          DBSG["RDS 보안 그룹 · EC2 SG만 허용"] --> RDS[("Amazon RDS MySQL 8<br/>InnoDB")]
+        end
       end
     end
-    DRV --> EBS
+    DRV -->|"TLS · TCP 3306"| DBSG
 ```
 
 ## 2. 요청 흐름: 예약 1건
@@ -36,11 +38,12 @@ sequenceDiagram
     participant U as 손님(모바일) / 직원(현장)
     participant N as Nginx
     participant A as Express API
-    participant D as SQLite (EBS)
+    participant D as RDS MySQL
     U->>N: POST /api/stores/DJ-MAIN/reservations
     N->>A: proxy_pass :4000
     A->>A: zod 입력 검증, 토큰 있으면 ONSITE / 없으면 MOBILE
-    A->>D: BEGIN IMMEDIATE (쓰기 잠금)
+    A->>D: START TRANSACTION 후 지점 행 SELECT FOR UPDATE
+    A->>D: 요청 키 확인 (동일 예약이면 기존 대기표 반환)
     loop 빵마다
       A->>D: UPDATE inventory SET reserved+=q WHERE 잔여>=q
       alt changes = 0
@@ -48,7 +51,7 @@ sequenceDiagram
         A-->>U: 409 SOLD_OUT / INSUFFICIENT_STOCK
       end
     end
-    A->>D: UPDATE business_days SET last_ticket_no+1 RETURNING
+    A->>D: UPDATE business_days SET last_ticket_no = last_ticket_no + 1
     A->>D: INSERT tickets, reservation_items, reservation_requests (키 제공 시)
     A->>D: COMMIT
     A-->>U: 201 {ticketNo, waitingAhead, totalAmount}

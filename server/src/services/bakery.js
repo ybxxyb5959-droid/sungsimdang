@@ -1,6 +1,6 @@
 /**
  * 빵차례 핵심 비즈니스 로직.
- * - 모든 쓰기 작업은 better-sqlite3 트랜잭션(BEGIN IMMEDIATE)으로 원자적으로 처리한다.
+ * - 모든 쓰기 작업은 InnoDB 트랜잭션으로 원자적으로 처리한다.
  * - 라우터(HTTP)와 분리해 두어 테스트/재사용이 쉽다.
  */
 import { badRequest, conflict, notFound } from '../errors.js';
@@ -63,82 +63,82 @@ export function createBakeryService(db) {
   // ---------- 쓰기 문장 ----------
   const w = {
     insertDay: db.prepare("INSERT INTO business_days (store_id, biz_date, status) VALUES (?, ?, 'OPEN')"),
-    closeDay: db.prepare("UPDATE business_days SET status = 'CLOSED', closed_at = datetime('now') WHERE id = ? AND status = 'OPEN'"),
+    closeDay: db.prepare("UPDATE business_days SET status = 'CLOSED', closed_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'OPEN'"),
     initInventory: db.prepare(`
-      INSERT OR IGNORE INTO inventory (business_day_id, bread_id, store_id) VALUES (?, ?, ?)`),
+      INSERT IGNORE INTO inventory (business_day_id, bread_id, store_id) VALUES (?, ?, ?)`),
     nextRound: db.prepare(`
       SELECT COALESCE(MAX(round_no), 0) + 1 AS r FROM production_batches WHERE business_day_id = ? AND bread_id = ?`),
     insertBatch: db.prepare(`
       INSERT INTO production_batches (store_id, business_day_id, bread_id, round_no, quantity, created_by)
       VALUES (?, ?, ?, ?, ?, ?)`),
     addProduced: db.prepare(`
-      UPDATE inventory SET produced_qty = produced_qty + ?, updated_at = datetime('now')
+      UPDATE inventory SET produced_qty = produced_qty + ?, updated_at = UTC_TIMESTAMP()
       WHERE business_day_id = ? AND bread_id = ?`),
     // 핵심: "잔여 >= 요청수량" 일 때만 차감되는 조건부 UPDATE (Check-and-Set)
     reserveStock: db.prepare(`
-      UPDATE inventory SET reserved_qty = reserved_qty + ?, updated_at = datetime('now')
+      UPDATE inventory SET reserved_qty = reserved_qty + ?, updated_at = UTC_TIMESTAMP()
       WHERE business_day_id = ? AND bread_id = ? AND produced_qty - reserved_qty >= ?`),
     // 영업일별 대기번호 순차 발급 (OPEN 상태일 때만)
     nextTicketNo: db.prepare(`
       UPDATE business_days SET last_ticket_no = last_ticket_no + 1
-      WHERE id = ? AND status = 'OPEN' RETURNING last_ticket_no`),
+      WHERE id = ? AND status = 'OPEN'`),
     insertTicket: db.prepare(`
       INSERT INTO tickets (store_id, business_day_id, ticket_no, channel, customer_name, phone_last4, party_size, total_amount)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
     insertItem: db.prepare(`
       INSERT INTO reservation_items (ticket_id, bread_id, quantity, unit_price) VALUES (?, ?, ?, ?)`),
     toCalled: db.prepare(`
-      UPDATE tickets SET status = 'CALLED', called_at = datetime('now') WHERE id = ? AND status = 'WAITING'`),
+      UPDATE tickets SET status = 'CALLED', called_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'WAITING'`),
     toCompleted: db.prepare(`
-      UPDATE tickets SET status = 'COMPLETED', payment_status = 'PAID', completed_at = datetime('now')
+      UPDATE tickets SET status = 'COMPLETED', payment_status = 'PAID', completed_at = UTC_TIMESTAMP()
       WHERE id = ? AND status = 'CALLED'`),
   };
 
   // ---------- 지점 / 영업일 ----------
-  function getStore(code) {
-    const store = q.storeByCode.get(code);
+  async function getStore(code) {
+    const store = await q.storeByCode.get(code);
     if (!store) throw notFound('존재하지 않는 지점입니다.');
     return store;
   }
 
-  function requireOpenDay(storeId) {
-    const day = q.openDay.get(storeId);
+  async function requireOpenDay(storeId) {
+    const day = await q.openDay.get(storeId);
     if (!day) throw conflict('BUSINESS_CLOSED', '영업 중이 아닙니다. (영업 마감 또는 영업 시작 전)');
     return day;
   }
 
   /** 현재 화면에 보여줄 영업일: 영업 중인 날, 없으면 가장 최근 영업일 */
-  function currentDay(storeId) {
-    return q.openDay.get(storeId) || q.latestDay.get(storeId) || null;
+  async function currentDay(storeId) {
+    return await q.openDay.get(storeId) || await q.latestDay.get(storeId) || null;
   }
 
-  const openBusinessDay = db.transaction((storeId, bizDate) => {
+  const openBusinessDay = db.write(async (storeId, bizDate) => {
     const date = bizDate || todaySeoul();
-    if (q.openDay.get(storeId)) throw conflict('ALREADY_OPEN', '이미 영업 중인 영업일이 있습니다. 먼저 마감하세요.');
-    if (q.dayByDate.get(storeId, date)) throw conflict('DAY_EXISTS', `${date} 영업일은 이미 존재합니다. (마감된 날은 다시 열 수 없음)`);
-    const latest = q.latestDay.get(storeId);
+    if (await q.openDay.get(storeId)) throw conflict('ALREADY_OPEN', '이미 영업 중인 영업일이 있습니다. 먼저 마감하세요.');
+    if (await q.dayByDate.get(storeId, date)) throw conflict('DAY_EXISTS', `${date} 영업일은 이미 존재합니다. (마감된 날은 다시 열 수 없음)`);
+    const latest = await q.latestDay.get(storeId);
     if (latest && latest.biz_date > date) throw badRequest('이전 날짜로 영업일을 열 수 없습니다.');
-    const { lastInsertRowid } = w.insertDay.run(storeId, date);
-    for (const b of q.activeBreads.all(storeId)) w.initInventory.run(lastInsertRowid, b.id, storeId);
-    return db.prepare('SELECT * FROM business_days WHERE id = ?').get(lastInsertRowid);
+    const { insertId } = await w.insertDay.run(storeId, date);
+    for (const b of await q.activeBreads.all(storeId)) await w.initInventory.run(insertId, b.id, storeId);
+    return await db.prepare('SELECT * FROM business_days WHERE id = ?').get(insertId);
   });
 
-  const closeBusinessDay = db.transaction((storeId) => {
-    const day = requireOpenDay(storeId);
-    w.closeDay.run(day.id);
-    return db.prepare('SELECT * FROM business_days WHERE id = ?').get(day.id);
+  const closeBusinessDay = db.write(async (storeId) => {
+    const day = await requireOpenDay(storeId);
+    await w.closeDay.run(day.id);
+    return await db.prepare('SELECT * FROM business_days WHERE id = ?').get(day.id);
   });
 
   // ---------- 메뉴 / 재고 ----------
-  function getBreads(storeId, day) {
+  async function getBreads(storeId, day) {
     const dayId = day ? day.id : -1;
-    return q.breadsWithStock.all(dayId, dayId, storeId).map((b) => ({ ...b, soldOut: b.remaining <= 0 }));
+    return (await q.breadsWithStock.all(dayId, dayId, storeId)).map((b) => ({ ...b, soldOut: b.remaining <= 0 }));
   }
 
-  function getQueueSummary(day) {
+  async function getQueueSummary(day) {
     if (!day) return { waiting: 0, called: 0, completed: 0, total: 0, currentCalledNo: null, lastTicketNo: 0 };
-    const s = q.queueStats.get(day.id);
-    const cur = q.currentCalled.get(day.id);
+    const s = await q.queueStats.get(day.id);
+    const cur = await q.currentCalled.get(day.id);
     return {
       waiting: s.waiting || 0,
       called: s.called || 0,
@@ -149,25 +149,25 @@ export function createBakeryService(db) {
     };
   }
 
-  function getStoreSnapshot(storeId) {
-    const store = q.storeById.get(storeId);
-    const day = currentDay(storeId);
+  async function getStoreSnapshot(storeId) {
+    const store = await q.storeById.get(storeId);
+    const day = await currentDay(storeId);
     return {
       store: { id: store.id, code: store.code, name: store.name, address: store.address },
       day: day ? { id: day.id, bizDate: day.biz_date, status: day.status, openedAt: day.opened_at, closedAt: day.closed_at } : null,
-      breads: getBreads(storeId, day),
-      queue: getQueueSummary(day),
+      breads: await getBreads(storeId, day),
+      queue: await getQueueSummary(day),
     };
   }
 
-  const addProduction = db.transaction((storeId, breadId, quantity, createdBy) => {
-    const day = requireOpenDay(storeId);
-    const bread = db.prepare('SELECT * FROM breads WHERE id = ? AND store_id = ? AND is_active = 1').get(breadId, storeId);
+  const addProduction = db.write(async (storeId, breadId, quantity, createdBy) => {
+    const day = await requireOpenDay(storeId);
+    const bread = await db.prepare('SELECT * FROM breads WHERE id = ? AND store_id = ? AND is_active = 1').get(breadId, storeId);
     if (!bread) throw notFound('해당 지점에 없는 빵입니다.');
-    w.initInventory.run(day.id, breadId, storeId); // 영업 중 신메뉴 대비
-    const { r: roundNo } = w.nextRound.get(day.id, breadId);
-    w.insertBatch.run(storeId, day.id, breadId, roundNo, quantity, createdBy || null);
-    w.addProduced.run(quantity, day.id, breadId);
+    await w.initInventory.run(day.id, breadId, storeId); // 영업 중 신메뉴 대비
+    const { r: roundNo } = await w.nextRound.get(day.id, breadId);
+    await w.insertBatch.run(storeId, day.id, breadId, roundNo, quantity, createdBy || null);
+    await w.addProduced.run(quantity, day.id, breadId);
     return { breadId, breadName: bread.name, roundNo, quantity };
   });
 
@@ -176,17 +176,17 @@ export function createBakeryService(db) {
    * 재고 확인 → 차감 → 대기번호 생성 → 예약 저장 을 하나의 트랜잭션으로 처리.
    * 하나라도 실패하면 throw → 전체 ROLLBACK (부분 예약 없음).
    */
-  const createReservationTx = db.transaction((storeId, input) => {
-    const day = requireOpenDay(storeId);
+  const createReservation = db.write(async (storeId, input) => {
+    const day = await requireOpenDay(storeId);
 
     const key = input.requestKey;
     const fingerprint = key && createHash('sha256').update(JSON.stringify([storeId, day.id, input])).digest('hex');
     if (key) {
-      const prev = db.prepare('SELECT * FROM reservation_requests WHERE request_key = ?').get(key);
+      const prev = await db.prepare('SELECT * FROM reservation_requests WHERE request_key = ?').get(key);
       if (prev) {
         if (prev.fingerprint !== fingerprint) throw conflict('REQUEST_CONFLICT', '이전에 사용한 요청 번호입니다.');
-        const t = q.ticketById.get(prev.ticket_id, storeId);
-        return { ...getTicketStatus(storeId, t.ticket_no), id: t.id, customerName: t.customer_name };
+        const t = await q.ticketById.get(prev.ticket_id, storeId);
+        return { ...(await getTicketStatus(storeId, t.ticket_no)), id: t.id, customerName: t.customer_name };
       }
     }
 
@@ -194,16 +194,16 @@ export function createBakeryService(db) {
     const merged = new Map();
     for (const it of input.items) merged.set(it.breadId, (merged.get(it.breadId) || 0) + it.quantity);
 
-    const breads = new Map(q.activeBreads.all(storeId).map((b) => [b.id, b]));
+    const breads = new Map((await q.activeBreads.all(storeId)).map((b) => [b.id, b]));
     let total = 0;
     const lines = [];
     for (const [breadId, quantity] of merged) {
       const bread = breads.get(breadId);
       if (!bread) throw badRequest(`존재하지 않는 빵입니다. (id=${breadId})`);
       if (quantity > bread.max_per_order) throw badRequest(`${bread.name}은(는) 1인 최대 ${bread.max_per_order}개까지 예약할 수 있습니다.`);
-      const res = w.reserveStock.run(quantity, day.id, breadId, quantity);
-      if (res.changes === 0) {
-        const inv = db.prepare('SELECT produced_qty - reserved_qty AS remaining FROM inventory WHERE business_day_id = ? AND bread_id = ?').get(day.id, breadId);
+      const res = await w.reserveStock.run(quantity, day.id, breadId, quantity);
+      if (res.affectedRows === 0) {
+        const inv = await db.prepare('SELECT produced_qty - reserved_qty AS remaining FROM inventory WHERE business_day_id = ? AND bread_id = ?').get(day.id, breadId);
         const remaining = inv ? inv.remaining : 0;
         throw conflict(remaining <= 0 ? 'SOLD_OUT' : 'INSUFFICIENT_STOCK',
           remaining <= 0 ? `${bread.name}이(가) 품절되었습니다.` : `${bread.name} 남은 수량(${remaining}개)이 부족합니다.`,
@@ -213,65 +213,63 @@ export function createBakeryService(db) {
       lines.push({ breadId, name: bread.name, quantity, unitPrice: bread.price });
     }
 
-    const row = w.nextTicketNo.get(day.id);
-    if (!row) throw conflict('BUSINESS_CLOSED', '영업이 마감되었습니다.');
-    const ticketNo = row.last_ticket_no;
+    const row = await w.nextTicketNo.run(day.id);
+    if (!row.affectedRows) throw conflict('BUSINESS_CLOSED', '영업이 마감되었습니다.');
+    const ticketNo = day.last_ticket_no + 1;
 
-    const { lastInsertRowid: ticketId } = w.insertTicket.run(
+    const { insertId: ticketId } = await w.insertTicket.run(
       storeId, day.id, ticketNo, input.channel, input.customerName, input.phoneLast4, input.partySize || 1, total,
     );
-    for (const l of lines) w.insertItem.run(ticketId, l.breadId, l.quantity, l.unitPrice);
+    for (const l of lines) await w.insertItem.run(ticketId, l.breadId, l.quantity, l.unitPrice);
 
-    if (key) db.prepare('INSERT INTO reservation_requests (request_key, fingerprint, ticket_id) VALUES (?, ?, ?)')
+    if (key) await db.prepare('INSERT INTO reservation_requests (request_key, fingerprint, ticket_id) VALUES (?, ?, ?)')
       .run(key, fingerprint, ticketId);
-    const ahead = q.waitingAhead.get(day.id, ticketNo).n;
+    const ahead = (await q.waitingAhead.get(day.id, ticketNo)).n;
     return {
       id: Number(ticketId), ticketNo, channel: input.channel, status: 'WAITING',
       bizDate: day.biz_date, customerName: input.customerName, items: lines,
       totalAmount: total, paymentStatus: 'PAY_ON_SITE', waitingAhead: ahead,
     };
   });
-  // IMMEDIATE: 트랜잭션 시작 시점에 쓰기 잠금 획득 → 다중 프로세스에서도 직렬화
-  const createReservation = (storeId, input) => createReservationTx.immediate(storeId, input);
 
   // ---------- 대기열 ----------
-  function listQueue(storeId) {
-    const day = currentDay(storeId);
+  async function listQueue(storeId) {
+    const day = await currentDay(storeId);
     if (!day) return { day: null, tickets: [] };
-    return { day: { id: day.id, bizDate: day.biz_date, status: day.status }, tickets: ticketsWithItems(day.id) };
+    return { day: { id: day.id, bizDate: day.biz_date, status: day.status }, tickets: await ticketsWithItems(day.id) };
   }
 
-  function ticketsWithItems(dayId) {
-    const items = q.itemsByDay.all(dayId);
+  async function ticketsWithItems(dayId) {
+    const items = await q.itemsByDay.all(dayId);
     const byTicket = new Map();
     for (const it of items) {
       if (!byTicket.has(it.ticket_id)) byTicket.set(it.ticket_id, []);
       byTicket.get(it.ticket_id).push({ breadId: it.breadId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice });
     }
-    return q.tickets.all(dayId).map((t) => ({ ...formatTicket(t), items: byTicket.get(t.id) || [] }));
+    return (await q.tickets.all(dayId)).map((t) => ({ ...formatTicket(t), items: byTicket.get(t.id) || [] }));
   }
 
-  const updateTicketStatus = db.transaction((storeId, ticketId, nextStatus) => {
-    const t = q.ticketById.get(ticketId, storeId);
+  const updateTicketStatus = db.write(async (storeId, ticketId, nextStatus) => {
+    const t = await q.ticketById.get(ticketId, storeId);
     if (!t) throw notFound('대기표를 찾을 수 없습니다.');
-    const day = db.prepare('SELECT * FROM business_days WHERE id = ?').get(t.business_day_id);
+    const day = await db.prepare('SELECT * FROM business_days WHERE id = ?').get(t.business_day_id);
     if (day.status !== 'OPEN') throw conflict('BUSINESS_CLOSED', '마감된 영업일의 대기표는 변경할 수 없습니다.');
     if (TICKET_FLOW[t.status] !== nextStatus) {
       throw conflict('INVALID_TRANSITION', `상태를 ${t.status} → ${nextStatus} 로 바꿀 수 없습니다. (대기 → 호출 → 수령완료 순서)`);
     }
     // 조건부 UPDATE: 다른 직원이 먼저 바꿨다면 changes = 0
-    const res = nextStatus === 'CALLED' ? w.toCalled.run(ticketId) : w.toCompleted.run(ticketId);
-    if (res.changes === 0) throw conflict('INVALID_TRANSITION', '이미 다른 직원이 상태를 변경했습니다.');
-    return formatTicket(q.ticketById.get(ticketId, storeId));
+    const res = nextStatus === 'CALLED' ? await w.toCalled.run(ticketId) : await w.toCompleted.run(ticketId);
+    if (res.affectedRows === 0) throw conflict('INVALID_TRANSITION', '이미 다른 직원이 상태를 변경했습니다.');
+    return formatTicket(await q.ticketById.get(ticketId, storeId));
   });
 
   /** 손님: 대기번호로 상태 조회 (개인정보는 마스킹) */
-  function getTicketStatus(storeId, ticketNo) {
-    const day = currentDay(storeId);
+  async function getTicketStatus(storeId, ticketNo) {
+    const day = await currentDay(storeId);
     if (!day) throw notFound('영업일 정보가 없습니다.');
-    const t = q.ticketByNo.get(day.id, ticketNo);
+    const t = await q.ticketByNo.get(day.id, ticketNo);
     if (!t) throw notFound(`오늘(${day.biz_date}) 발급된 ${ticketNo}번 대기표가 없습니다.`);
-    const ahead = t.status === 'WAITING' ? q.waitingAhead.get(day.id, ticketNo).n : 0;
+    const ahead = t.status === 'WAITING' ? (await q.waitingAhead.get(day.id, ticketNo)).n : 0;
     return {
       ticketNo: t.ticket_no,
       bizDate: day.biz_date,
@@ -282,26 +280,26 @@ export function createBakeryService(db) {
       waitingAhead: ahead,
       totalAmount: t.total_amount,
       paymentStatus: t.payment_status,
-      items: q.itemsByTicket.all(t.id),
+      items: await q.itemsByTicket.all(t.id),
       createdAt: t.created_at,
       calledAt: t.called_at,
       completedAt: t.completed_at,
-      queue: getQueueSummary(day),
+      queue: await getQueueSummary(day),
     };
   }
 
   // ---------- 영업 내역 ----------
-  function listBusinessDays(storeId) {
-    return q.days.all(storeId).map((d) => ({
+  async function listBusinessDays(storeId) {
+    return (await q.days.all(storeId)).map((d) => ({
       id: d.id, bizDate: d.biz_date, status: d.status, lastTicketNo: d.last_ticket_no,
       ticketCount: d.ticket_count, openedAt: d.opened_at, closedAt: d.closed_at,
     }));
   }
 
-  function getDailyReport(storeId, bizDate) {
-    const day = q.dayByDate.get(storeId, bizDate);
+  async function getDailyReport(storeId, bizDate) {
+    const day = await q.dayByDate.get(storeId, bizDate);
     if (!day) throw notFound(`${bizDate} 영업일 기록이 없습니다.`);
-    const breads = db.prepare(`
+    const breads = await db.prepare(`
       SELECT b.id AS breadId, b.name, b.price,
              i.produced_qty AS produced, i.reserved_qty AS reserved, i.produced_qty - i.reserved_qty AS remaining,
              COALESCE((SELECT SUM(r.quantity) FROM reservation_items r JOIN tickets t ON t.id = r.ticket_id
@@ -309,13 +307,13 @@ export function createBakeryService(db) {
              (SELECT COUNT(*) FROM production_batches p WHERE p.business_day_id = i.business_day_id AND p.bread_id = b.id) AS rounds
       FROM inventory i JOIN breads b ON b.id = i.bread_id
       WHERE i.business_day_id = ? ORDER BY b.sort_order, b.id`).all(day.id);
-    const tickets = ticketsWithItems(day.id);
+    const tickets = await ticketsWithItems(day.id);
     const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
     return {
       day: { id: day.id, bizDate: day.biz_date, status: day.status, openedAt: day.opened_at, closedAt: day.closed_at },
       breads,
       tickets,
-      productions: q.productions.all(day.id),
+      productions: await q.productions.all(day.id),
       totals: {
         produced: sum(breads, 'produced'),
         reserved: sum(breads, 'reserved'),
@@ -331,9 +329,9 @@ export function createBakeryService(db) {
     };
   }
 
-  function listProductions(storeId) {
-    const day = currentDay(storeId);
-    return day ? q.productions.all(day.id) : [];
+  async function listProductions(storeId) {
+    const day = await currentDay(storeId);
+    return day ? await q.productions.all(day.id) : [];
   }
 
   return {

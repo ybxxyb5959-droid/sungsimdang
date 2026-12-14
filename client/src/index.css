@@ -17,3 +17,12 @@ html, body { background: var(--color-ivory); color: var(--color-cocoa); }
 body { -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: not-allowed; }
 .tabular { font-variant-numeric: tabular-nums; }
+
+.call-toast { top: calc(env(safe-area-inset-top, 0px) + 1rem); }
+@media (prefers-reduced-motion: no-preference) {
+  .call-toast { animation: call-slide 5.5s ease both; }
+  @keyframes call-slide {
+    0%, 100% { opacity: 0; transform: translateY(-1.5rem); }
+    6%, 94% { opacity: 1; transform: translateY(0); }
+  }
+}

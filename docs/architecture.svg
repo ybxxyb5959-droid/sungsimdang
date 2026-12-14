@@ -5,7 +5,7 @@
   </defs>
   <rect width="1200" height="680" fill="#fbf6ec"/>
   <text x="40" y="48" font-size="26" font-weight="800" fill="#7a1f2b">빵차례(BreadTurn) AWS 시스템 구성도</text>
-  <text x="40" y="74" font-size="14" fill="#6b4423">성심당 대전 본점 시범 운영 · 단일 EC2 + EBS 영속 저장 · 3초 Polling</text>
+  <text x="40" y="74" font-size="14" fill="#6b4423">성심당 대전 본점 시범 운영 · EC2 + Amazon RDS MySQL · 3초 Polling</text>
 
   <!-- Clients -->
   <g>
@@ -32,7 +32,7 @@
   <text x="322" y="128" font-size="15" font-weight="800" fill="#b9824a">AWS Cloud · 시드니 리전 (ap-southeast-2)</text>
 
   <rect x="330" y="145" width="800" height="470" rx="14" fill="#f3e9d7" stroke="#6b4423" stroke-width="1.5"/>
-  <text x="350" y="172" font-size="14" font-weight="700" fill="#6b4423">VPC · Public Subnet</text>
+  <text x="350" y="172" font-size="14" font-weight="700" fill="#6b4423">VPC · Public Subnet (EC2) / Private DB (RDS)</text>
 
   <!-- Security group -->
   <rect x="360" y="190" width="560" height="400" rx="12" fill="none" stroke="#7a1f2b" stroke-width="2" stroke-dasharray="5 4"/>
@@ -68,19 +68,19 @@
   <text x="426" y="530" font-size="12.5" fill="#6b4423">(같은 도메인 → CORS 불필요)</text>
 
   <rect x="660" y="470" width="210" height="80" rx="10" fill="#fbf6ec" stroke="#6b4423" stroke-width="1.5"/>
-  <text x="676" y="496" font-size="14" font-weight="800" fill="#3e2a1c">better-sqlite3</text>
-  <text x="676" y="516" font-size="12.5" fill="#6b4423">WAL 모드 · busy_timeout</text>
-  <text x="676" y="534" font-size="12.5" fill="#6b4423">BEGIN IMMEDIATE</text>
+  <text x="676" y="496" font-size="14" font-weight="800" fill="#3e2a1c">mysql2/promise</text>
+  <text x="676" y="516" font-size="12.5" fill="#6b4423">Pool · 최대 8개 연결</text>
+  <text x="676" y="534" font-size="12.5" fill="#6b4423">SELECT … FOR UPDATE</text>
 
-  <!-- EBS -->
+  <!-- RDS -->
   <g>
     <rect x="955" y="300" width="155" height="170" rx="12" fill="#fff" stroke="#4f6b3a" stroke-width="2.5"/>
     <ellipse cx="1032" cy="330" rx="40" ry="11" fill="#4f6b3a" opacity=".2" stroke="#4f6b3a" stroke-width="2"/>
     <path d="M992 330v40c0 6 18 11 40 11s40-5 40-11v-40" fill="none" stroke="#4f6b3a" stroke-width="2"/>
-    <text x="970" y="408" font-size="15" font-weight="800" fill="#3e2a1c">Amazon EBS</text>
-    <text x="970" y="426" font-size="12" fill="#6b4423">루트 → /data/breadturn</text>
-    <text x="970" y="444" font-size="12" fill="#6b4423">breadturn.db (SQLite)</text>
-    <text x="970" y="460" font-size="11.5" fill="#4f6b3a">재시작·재부팅에도 유지</text>
+    <text x="970" y="408" font-size="15" font-weight="800" fill="#3e2a1c">Amazon RDS</text>
+    <text x="970" y="426" font-size="12" fill="#6b4423">MySQL 8 · InnoDB</text>
+    <text x="970" y="444" font-size="12" fill="#6b4423">Private · TLS 3306</text>
+    <text x="970" y="460" font-size="11.5" fill="#4f6b3a">DB SG · EC2 SG만 허용</text>
   </g>
 
 
@@ -93,6 +93,6 @@
   <text x="622" y="332" font-size="11" font-weight="700" fill="#7a1f2b">/api</text>
   <path d="M765 444 L765 466" stroke="#6b4423" stroke-width="2" marker-end="url(#arr)"/>
   <path d="M870 510 C920 510 920 400 950 400" fill="none" stroke="#4f6b3a" stroke-width="2.5" marker-end="url(#arr)"/>
-  <text x="905" y="530" font-size="11" font-weight="700" fill="#4f6b3a">파일 I/O</text>
+  <text x="905" y="530" font-size="11" font-weight="700" fill="#4f6b3a">TLS</text>
 
 </svg>

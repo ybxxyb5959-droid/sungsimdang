@@ -2,6 +2,7 @@
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_DIR"
+grep -q '^DB_HOST=.' server/.env || { echo '먼저 bash deploy/migrate-rds.sh 실행'; exit 1; }
 git pull --ff-only
 export npm_config_jobs=1 GOMAXPROCS=2 RAYON_NUM_THREADS=2
 cd client
