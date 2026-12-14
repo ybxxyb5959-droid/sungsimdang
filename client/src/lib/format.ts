@@ -7,5 +7,5 @@ export function timeKST(s: string | null | undefined) {
   return d.toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-export const STATUS_LABEL = { WAITING: '대기', CALLED: '호출', COMPLETED: '수령 완료' } as const
+export const STATUS_LABEL = { WAITING: '대기', CALLED: '호출', COMPLETED: '수령 완료', CANCELLED: '예약 취소' } as const
 export const CHANNEL_LABEL = { MOBILE: '모바일', ONSITE: '현장' } as const

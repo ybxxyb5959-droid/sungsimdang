@@ -10,6 +10,7 @@ const FILTERS: { key: 'ACTIVE' | 'ALL' | TicketStatus; label: string }[] = [
   { key: 'WAITING', label: '대기' },
   { key: 'CALLED', label: '호출' },
   { key: 'COMPLETED', label: '수령 완료' },
+  { key: 'CANCELLED', label: '예약 취소' },
   { key: 'ALL', label: '전체' },
 ]
 
@@ -20,7 +21,7 @@ export default function QueueTab({ dash, refresh }: { dash: Dashboard; refresh: 
   const open = dash.day?.status === 'OPEN'
 
   const tickets = dash.tickets.filter((t) =>
-    filter === 'ALL' ? true : filter === 'ACTIVE' ? t.status !== 'COMPLETED' : t.status === filter)
+    filter === 'ALL' ? true : filter === 'ACTIVE' ? (t.status === 'WAITING' || t.status === 'CALLED') : t.status === filter)
   const nextWaiting = dash.tickets.find((t) => t.status === 'WAITING')
 
   async function change(t: Ticket, status: 'CALLED' | 'COMPLETED') {

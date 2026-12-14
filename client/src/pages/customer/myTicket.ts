@@ -1,7 +1,16 @@
 const KEY = 'breadturn.myTicket'
 
-export function saveMyTicket(no: number, bizDate: string) {
-  localStorage.setItem(KEY, JSON.stringify({ no, bizDate }))
+export function cancellationKey(no: number, bizDate: string) {
+  try { return localStorage.getItem(`${KEY}.${bizDate}.${no}`) } catch { return null }
+}
+
+export function saveMyTicket(no: number, bizDate: string, requestKey: string) {
+  try {
+    localStorage.setItem(`${KEY}.${bizDate}.${no}`, requestKey)
+    localStorage.setItem(KEY, JSON.stringify({ no, bizDate }))
+  } catch {
+    // 저장이 차단돼도 이미 발급된 대기표는 표시한다.
+  }
 }
 
 /** 오늘 영업일에 받은 내 대기번호만 반환 (지난 날 번호는 무시) */

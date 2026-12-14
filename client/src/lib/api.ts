@@ -60,9 +60,10 @@ function reservationSender(onsite: boolean) {
       requestKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
       last = payload
     }
+    const key = requestKey
     const result = await request<ReservationResult>('POST', `/stores/${STORE_CODE}/reservations`, { ...input, requestKey }, onsite)
     last = ''
-    return result
+    return { ...result, requestKey: key }
   }
 }
 
@@ -70,6 +71,8 @@ export const api = {
   // 손님
   snapshot: () => request<StoreSnapshot>('GET', `/stores/${STORE_CODE}`),
   reserve: reservationSender(false),
+  cancelTicket: (no: number, bizDate: string, requestKey: string) =>
+    request<TicketStatusView>('POST', `/stores/${STORE_CODE}/tickets/${no}/cancel`, { bizDate, requestKey }),
   ticket: (no: number) => request<TicketStatusView>('GET', `/stores/${STORE_CODE}/tickets/${no}`),
 
   // 관리자

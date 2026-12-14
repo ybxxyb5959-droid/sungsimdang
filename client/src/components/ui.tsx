@@ -55,6 +55,7 @@ export function QtyStepper({ value, max, onChange, disabled }: { value: number; 
 const badge: Record<TicketStatus, string> = {
   WAITING: 'bg-cream text-brown border-sand',
   CALLED: 'bg-burgundy text-ivory border-burgundy',
+  CANCELLED: 'bg-cream text-brown border-sand',
   COMPLETED: 'bg-leaf/10 text-leaf border-leaf/30',
 }
 export function StatusBadge({ status, className = '' }: { status: TicketStatus; className?: string }) {

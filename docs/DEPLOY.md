@@ -6,7 +6,7 @@
 cd /home/ubuntu/breadturn && git pull --ff-only origin main && bash deploy/redeploy.sh
 ```
 
-기존 RDS 계정은 설정 테이블을 생성할 CREATE 및 REFERENCES 권한과 읽기·쓰기 권한이 필요하다. db:migrate는 기존 업무 테이블과 계정, .env를 변경하지 않는다. 메뉴와 대기표가 그대로인지 확인하고 현장 우선 접수 종료 시 모바일 예약을 ON으로 전환한다. 아래 최초 전환 절차는 건너뛴다.
+기존 RDS 계정은 설정 및 취소 이력 테이블을 생성할 CREATE 및 REFERENCES 권한과 읽기·쓰기 권한이 필요하다. db:migrate는 mobile_reservations와 ticket_cancellations가 없을 때만 생성한다. 기존 업무 테이블과 계정, .env를 변경하지 않는다. 메뉴와 대기표가 그대로인지 확인하고 현장 우선 접수 종료 시 모바일 예약을 ON으로 전환한다. 아래 최초 전환 절차는 건너뛴다.
 
 # 최초 전환 전용 안내
 

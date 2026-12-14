@@ -11,6 +11,15 @@ export const TICKET_FLOW = { WAITING: 'CALLED', CALLED: 'COMPLETED' };
 
 export function createBakeryService(db) {
   // ---------- 조회 헬퍼 ----------
+  // 기존 상태 제약과 원래 접수 내역은 보존하고, 조회 시 취소 기록을 우선한다.
+  const ticketRows = `(
+    SELECT t.id, t.store_id, t.business_day_id, t.ticket_no, t.channel, t.customer_name,
+           t.phone_last4, t.party_size, t.created_at, t.called_at, t.completed_at,
+           IF(c.ticket_id IS NULL, t.status, 'CANCELLED') AS status,
+           IF(c.ticket_id IS NULL, t.total_amount, 0) AS total_amount,
+           IF(c.ticket_id IS NULL, t.payment_status, 'CANCELLED') AS payment_status
+    FROM tickets t LEFT JOIN ticket_cancellations c ON c.ticket_id = t.id
+  ) AS effective_tickets`;
   const q = {
     storeByCode: db.prepare('SELECT * FROM stores WHERE code = ?'),
     storeById: db.prepare('SELECT * FROM stores WHERE id = ?'),
@@ -43,13 +52,13 @@ export function createBakeryService(db) {
         SUM(CASE WHEN status = 'CALLED' THEN 1 ELSE 0 END) AS called,
         SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
         COUNT(*) AS total
-      FROM tickets WHERE business_day_id = ?`),
+      FROM ${ticketRows} WHERE business_day_id = ?`),
     currentCalled: db.prepare(`
-      SELECT ticket_no FROM tickets WHERE business_day_id = ? AND status = 'CALLED'
+      SELECT ticket_no FROM ${ticketRows} WHERE business_day_id = ? AND status = 'CALLED'
       ORDER BY called_at DESC, ticket_no DESC LIMIT 1`),
-    tickets: db.prepare('SELECT * FROM tickets WHERE business_day_id = ? ORDER BY ticket_no'),
-    ticketByNo: db.prepare('SELECT * FROM tickets WHERE business_day_id = ? AND ticket_no = ?'),
-    ticketById: db.prepare('SELECT * FROM tickets WHERE id = ? AND store_id = ?'),
+    tickets: db.prepare(`SELECT * FROM ${ticketRows} WHERE business_day_id = ? ORDER BY ticket_no`),
+    ticketByNo: db.prepare(`SELECT * FROM ${ticketRows} WHERE business_day_id = ? AND ticket_no = ?`),
+    ticketById: db.prepare(`SELECT * FROM ${ticketRows} WHERE id = ? AND store_id = ?`),
     itemsByDay: db.prepare(`
       SELECT r.ticket_id, r.bread_id AS breadId, b.name, r.quantity, r.unit_price AS unitPrice
       FROM reservation_items r JOIN breads b ON b.id = r.bread_id
@@ -59,7 +68,7 @@ export function createBakeryService(db) {
       SELECT r.bread_id AS breadId, b.name, r.quantity, r.unit_price AS unitPrice
       FROM reservation_items r JOIN breads b ON b.id = r.bread_id WHERE r.ticket_id = ? ORDER BY r.id`),
     waitingAhead: db.prepare(`
-      SELECT COUNT(*) AS n FROM tickets WHERE business_day_id = ? AND status = 'WAITING' AND ticket_no < ?`),
+      SELECT COUNT(*) AS n FROM ${ticketRows} WHERE business_day_id = ? AND status = 'WAITING' AND ticket_no < ?`),
     productions: db.prepare(`
       SELECT p.id, p.bread_id AS breadId, b.name AS breadName, p.round_no AS roundNo, p.quantity,
              p.created_by AS createdBy, p.created_at AS createdAt
@@ -294,6 +303,27 @@ export function createBakeryService(db) {
     return (await q.tickets.all(dayId)).map((t) => ({ ...formatTicket(t), items: byTicket.get(t.id) || [] }));
   }
 
+  const cancelReservation = db.write(async (storeId, ticketNo, { bizDate, requestKey }) => {
+    const day = await requireOpenDay(storeId);
+    if (day.biz_date !== bizDate) throw conflict('DAY_CHANGED', '영업일이 변경되었습니다.');
+    const ticket = await q.ticketByNo.get(day.id, ticketNo);
+    const owned = ticket?.channel === 'MOBILE' && await db.prepare(
+      'SELECT 1 FROM reservation_requests WHERE request_key = ? AND ticket_id = ?'
+    ).get(requestKey, ticket.id);
+    if (!owned) throw notFound('이 기기에서 취소할 수 있는 예약이 없습니다.');
+    if (ticket.status === 'CANCELLED') return getTicketStatus(storeId, ticketNo);
+    if (!['WAITING', 'CALLED'].includes(ticket.status)) {
+      throw conflict('INVALID_TRANSITION', '수령 완료된 예약은 취소할 수 없습니다.');
+    }
+    await db.prepare('INSERT INTO ticket_cancellations (ticket_id) VALUES (?)').run(ticket.id);
+    for (const { breadId, quantity } of await q.itemsByTicket.all(ticket.id)) {
+      const result = await db.prepare(`UPDATE inventory SET reserved_qty = reserved_qty - ?, updated_at = UTC_TIMESTAMP()
+        WHERE business_day_id = ? AND bread_id = ? AND reserved_qty >= ?`).run(quantity, day.id, breadId, quantity);
+      if (!result.affectedRows) throw conflict('STOCK_MISMATCH', '재고 확인이 필요합니다. 직원에게 문의하세요.');
+    }
+    return getTicketStatus(storeId, ticketNo);
+  });
+
   const updateTicketStatus = db.write(async (storeId, ticketId, nextStatus) => {
     const t = await q.ticketById.get(ticketId, storeId);
     if (!t) throw notFound('대기표를 찾을 수 없습니다.');
@@ -367,7 +397,8 @@ export function createBakeryService(db) {
         mobile: tickets.filter((t) => t.channel === 'MOBILE').length,
         onsite: tickets.filter((t) => t.channel === 'ONSITE').length,
         completed: tickets.filter((t) => t.status === 'COMPLETED').length,
-        notPickedUp: tickets.filter((t) => t.status !== 'COMPLETED').length,
+        cancelled: tickets.filter((t) => t.status === 'CANCELLED').length,
+        notPickedUp: tickets.filter((t) => t.status === 'WAITING' || t.status === 'CALLED').length,
         expectedSales: sum(tickets, 'totalAmount'),
         paidSales: tickets.filter((t) => t.paymentStatus === 'PAID').reduce((a, t) => a + t.totalAmount, 0),
       },
@@ -382,7 +413,7 @@ export function createBakeryService(db) {
   return {
     getStore, currentDay, requireOpenDay, openBusinessDay, closeBusinessDay, setMobileReservations,
     getStoreSnapshot, addProduction, listProductions, createReservation,
-    listQueue, updateTicketStatus, getTicketStatus, listBusinessDays, getDailyReport,
+    listQueue, cancelReservation, updateTicketStatus, getTicketStatus, listBusinessDays, getDailyReport,
   };
 }
 

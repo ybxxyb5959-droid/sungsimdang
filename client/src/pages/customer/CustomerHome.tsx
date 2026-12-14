@@ -189,7 +189,7 @@ function ReserveSheet({ items, total, waiting, onClose, onFailed }: {
         phoneLast4: phone,
         items: items.map((i) => ({ breadId: i.bread.id, quantity: i.qty })),
       })
-      saveMyTicket(r.ticketNo, r.bizDate)
+      saveMyTicket(r.ticketNo, r.bizDate, r.requestKey)
       toast('success', `예약 완료! 대기번호 ${r.ticketNo}번`)
       navigate(`/customer/ticket/${r.ticketNo}?new=1&day=${r.bizDate}`)
     } catch (e) {

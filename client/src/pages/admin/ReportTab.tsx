@@ -56,7 +56,7 @@ export default function ReportTab({ currentDate }: { currentDate?: string }) {
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card label="총 대기번호" value={`${t.tickets}건`} sub={`모바일 ${t.mobile} · 현장 ${t.onsite}`} />
-            <Card label="수령 완료 / 미수령" value={`${t.completed} / ${t.notPickedUp}`} sub="최종 상태 기준" />
+            <Card label="수령 완료 / 미수령" value={`${t.completed} / ${t.notPickedUp}`} sub={`취소 ${t.cancelled}건 제외`} />
             <Card label="생산 · 예약 · 잔여" value={`${t.produced} · ${t.reserved} · ${t.remaining}`} sub="빵 개수 합계" />
             <Card label="결제 완료 / 예약 금액" value={won(t.paidSales)} sub={`예약 총액 ${won(t.expectedSales)}`} />
           </div>

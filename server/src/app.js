@@ -59,6 +59,13 @@ export function createApp(db, config) {
     res.json(await db.transaction(() => svc.getTicketStatus(store.id, no)));
   });
 
+  api.post('/stores/:code/tickets/:ticketNo/cancel', async (req, res) => {
+    const store = await svc.getStore(req.params.code);
+    const no = parse(schemas.ticketNo, req.params.ticketNo);
+    const body = parse(schemas.cancellation, req.body);
+    res.json(await svc.cancelReservation(store.id, no, body));
+  });
+
   // ================= 관리자 API =================
   api.post('/admin/login', async (req, res) => {
     const { username, password } = parse(schemas.login, req.body);

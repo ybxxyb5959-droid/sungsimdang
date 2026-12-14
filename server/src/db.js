@@ -18,7 +18,13 @@ export function settings(env = process.env) {
 export async function migrateMobile(conn) {
   const sql = fs.readFileSync(new URL('mobile-reservations.sql', import.meta.url), 'utf8');
   await conn.query(sql);
+  await conn.query(`CREATE TABLE IF NOT EXISTS ticket_cancellations (
+    ticket_id INT PRIMARY KEY,
+    cancelled_at DATETIME NOT NULL DEFAULT (UTC_TIMESTAMP()),
+    FOREIGN KEY (ticket_id) REFERENCES tickets(id)
+  ) ENGINE=InnoDB`);
   await conn.query('SELECT business_day_id, enabled FROM mobile_reservations LIMIT 0');
+  await conn.query('SELECT ticket_id, cancelled_at FROM ticket_cancellations LIMIT 0');
 }
 
 export async function initialize(options) {

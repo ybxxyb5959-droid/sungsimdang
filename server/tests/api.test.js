@@ -495,3 +495,82 @@ describe('영업일 전체 재고에 따른 모바일 자동 제한', () => {
     await mobileReserve([item(1)]).expect(201);
   });
 });
+
+describe('모바일 예약 취소', () => {
+  const cancel = (ticket, requestKey) => request(app).post(S + '/tickets/' + ticket.ticketNo + '/cancel')
+    .send({ bizDate: ticket.bizDate, requestKey });
+  const change = (ticket, status) => request(app).patch('/api/admin/tickets/' + ticket.id + '/status').set(auth()).send({ status });
+  const reserve = async (quantity = 1) => {
+    const requestKey = randomBytes(16).toString('hex');
+    const { body } = await request(app).post(S + '/reservations').send({
+      customerName: '고객', phoneLast4: '1234', requestKey, items: [{ breadId: breads[0].id, quantity }],
+    }).expect(201);
+    return { ticket: body, requestKey };
+  };
+  before(async () => {
+    const { day } = await snapshot();
+    if (day.status === 'OPEN') await request(app).post('/api/admin/business-days/close').set(auth()).expect(200);
+    const next = new Date(day.bizDate + 'T00:00:00Z');
+    next.setUTCDate(next.getUTCDate() + 1);
+    await request(app).post('/api/admin/business-days/open').set(auth()).send({bizDate: next.toISOString().slice(0, 10)}).expect(201);
+    await setMobile((await snapshot()).day.id, true).expect(200);
+    await produce(breads[0].id, 5).expect(201);
+  });
+
+  test('호출 후 취소는 본인 키만 허용하며 중복 요청에도 한 번만 복원', async () => {
+    const { ticket, requestKey } = await reserve(4);
+    await change(ticket, 'CALLED').expect(200);
+    const before = await snapshot();
+    assert.equal(before.stockPolicy.reason, 'LIMIT_REACHED');
+    await cancel(ticket, undefined).expect(400);
+    await cancel(ticket, randomBytes(16).toString('hex')).expect(404);
+    assert.deepEqual(await snapshot(), before);
+    const results = await Promise.all([cancel(ticket, requestKey), cancel(ticket, requestKey)]);
+    assert.ok(results.every(r => r.status === 200 && r.body.status === 'CANCELLED'));
+    const after = await snapshot();
+    assert.equal(after.stockPolicy.remaining, 5);
+    assert.equal(after.stockPolicy.reason, null);
+    assert.equal(after.queue.currentCalledNo, null);
+    assert.equal(after.queue.called, 0);
+    await change(ticket, 'COMPLETED').expect(409);
+    const report = (await request(app).get('/api/admin/reports/' + ticket.bizDate).set(auth()).expect(200)).body;
+    assert.equal(report.tickets[0].status, 'CANCELLED');
+    assert.equal(report.totals.expectedSales, 0);
+    assert.equal(report.totals.notPickedUp, 0);
+    assert.equal(report.totals.cancelled, 1);
+    assert.equal(report.totals.reserved, 0);
+  });
+
+  test('대기 취소 시 뒷번호 유지, 앞 인원 감소 및 재호출 차단', async () => {
+    const first = await reserve();
+    const next = await reserve();
+    await cancel(first.ticket, next.requestKey).expect(404);
+    await cancel(first.ticket, first.requestKey).expect(200);
+    await change(first.ticket, 'CALLED').expect(409);
+    const { body } = await request(app).get(S + '/tickets/' + next.ticket.ticketNo).expect(200);
+    assert.equal(body.waitingAhead, 0);
+    assert.equal(body.ticketNo, first.ticket.ticketNo + 1);
+    await change(next.ticket, 'CALLED').expect(200);
+    await change(next.ticket, 'COMPLETED').expect(200);
+    await cancel(next.ticket, next.requestKey).expect(409);
+  });
+
+  test('직원 수령 완료와 고객 취소 경합 시 정확히 한 상태만 확정', async () => {
+    const { ticket, requestKey } = await reserve();
+    await change(ticket, 'CALLED').expect(200);
+    const before = await snapshot();
+    const pair = await Promise.all([cancel(ticket, requestKey), change(ticket, 'COMPLETED')]);
+    assert.deepEqual(pair.map(r => r.status).sort(), [200, 409]);
+    const { body } = await request(app).get(S + '/tickets/' + ticket.ticketNo).expect(200);
+    assert.equal(body.status, pair[0].status === 200 ? 'CANCELLED' : 'COMPLETED');
+    assert.equal((await snapshot()).stockPolicy.remaining, before.stockPolicy.remaining + Number(body.status === 'CANCELLED'));
+  });
+
+  test('현장 접수 및 마감 후에는 고객 취소 불가', async () => {
+    const { ticket, requestKey } = await reserve();
+    const onsite = (await onsiteReserve([{breadId: breads[0].id, quantity: 1}]).expect(201)).body;
+    await cancel(onsite, requestKey).expect(404);
+    await request(app).post('/api/admin/business-days/close').set(auth()).expect(200);
+    await cancel(ticket, requestKey).expect(409);
+  });
+});

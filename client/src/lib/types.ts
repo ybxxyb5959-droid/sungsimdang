@@ -1,4 +1,4 @@
-export type TicketStatus = 'WAITING' | 'CALLED' | 'COMPLETED'
+export type TicketStatus = 'WAITING' | 'CALLED' | 'COMPLETED' | 'CANCELLED'
 export type Channel = 'MOBILE' | 'ONSITE'
 
 export interface Bread {
@@ -58,7 +58,7 @@ export interface Ticket {
   partySize: number
   status: TicketStatus
   totalAmount: number
-  paymentStatus: 'PAY_ON_SITE' | 'PAID'
+  paymentStatus: 'PAY_ON_SITE' | 'PAID' | 'CANCELLED'
   createdAt: string
   calledAt: string | null
   completedAt: string | null
@@ -85,7 +85,7 @@ export interface TicketStatusView {
   customerName: string
   waitingAhead: number
   totalAmount: number
-  paymentStatus: 'PAY_ON_SITE' | 'PAID'
+  paymentStatus: 'PAY_ON_SITE' | 'PAID' | 'CANCELLED'
   items: LineItem[]
   createdAt: string
   calledAt: string | null
@@ -104,5 +104,5 @@ export interface DailyReport {
   breads: { breadId: number; name: string; price: number; produced: number; reserved: number; remaining: number; pickedUp: number; rounds: number }[]
   tickets: Ticket[]
   productions: Production[]
-  totals: { produced: number; reserved: number; remaining: number; tickets: number; mobile: number; onsite: number; completed: number; notPickedUp: number; expectedSales: number; paidSales: number }
+  totals: { produced: number; reserved: number; remaining: number; tickets: number; mobile: number; onsite: number; completed: number; notPickedUp: number; cancelled: number; expectedSales: number; paidSales: number }
 }

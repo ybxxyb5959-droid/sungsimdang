@@ -1,10 +1,12 @@
+import { useState } from 'react'
+import { cancellationKey } from './myTicket'
 import CallToast from "./CallToast"
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BellRing, Check, CreditCard, PartyPopper, RefreshCw, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { usePolling } from '../../lib/usePolling'
 import { CHANNEL_LABEL, timeKST, won } from '../../lib/format'
-import { ErrorBox, Spinner, StatusBadge } from '../../components/ui'
+import { Button, ErrorBox, Spinner, StatusBadge, useToast } from '../../components/ui'
 import type { TicketStatus } from '../../lib/types'
 
 const STEPS: { key: TicketStatus; label: string }[] = [
@@ -22,6 +24,27 @@ export default function TicketPage() {
   const t = mismatch ? null : snapshot
   const error = mismatch ? '영업일이 변경되었습니다. 대기번호를 다시 확인하세요.' : fetchError
   const closed = t?.dayStatus === 'CLOSED'
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const cancelled = t?.status === 'CANCELLED'
+  const key = t && !closed && t.channel === 'MOBILE' && (t.status === 'WAITING' || t.status === 'CALLED')
+    ? cancellationKey(t.ticketNo, t.bizDate) : null
+
+  async function cancel() {
+    if (!t || !key || busy) return
+    if (!window.confirm(`${t.ticketNo}번 예약을 취소할까요? 예약한 빵 전체가 재고로 돌아가며 대기번호는 복구할 수 없습니다.`)) return
+    setBusy(true)
+    try {
+      await api.cancelTicket(t.ticketNo, t.bizDate, key)
+      toast('success', '예약이 취소되었습니다.')
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : '취소에 실패했습니다.')
+    } finally {
+      await refresh()
+      setBusy(false)
+    }
+  }
+
   const stepIdx = t ? STEPS.findIndex((s) => s.key === t.status) : 0
 
   return (
@@ -55,13 +78,14 @@ export default function TicketPage() {
               {!closed && t.status === 'CALLED' && (
                 <p className="flex items-center justify-center gap-2 text-xl font-extrabold"><BellRing className="h-6 w-6 animate-bounce" />차례입니다! 픽업 카운터로 와주세요</p>
               )}
+              {cancelled && <p className="text-lg font-bold text-burgundy">예약이 취소되었습니다.</p>}
               {t.status === 'COMPLETED' && (
                 <p className="flex items-center justify-center gap-2 text-lg font-bold text-leaf"><PartyPopper className="h-5 w-5" />수령이 완료되었습니다. 감사합니다</p>
               )}
             </div>
           </section>
 
-          <ol className="flex items-center rounded-2xl bg-white px-4 py-3 ring-1 ring-sand/60">
+          {!cancelled && <ol className="flex items-center rounded-2xl bg-white px-4 py-3 ring-1 ring-sand/60">
             {STEPS.map((s, i) => (
               <li key={s.key} className="flex flex-1 items-center last:flex-none">
                 <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${i <= stepIdx ? 'bg-burgundy text-ivory' : 'bg-cream text-brown/60'}`}>
@@ -71,7 +95,7 @@ export default function TicketPage() {
                 {i < STEPS.length - 1 && <span className={`mx-2 h-0.5 flex-1 rounded ${i < stepIdx ? 'bg-burgundy' : 'bg-sand'}`} />}
               </li>
             ))}
-          </ol>
+          </ol>}
 
           <section className="grid grid-cols-2 gap-3 text-center">
             <div className="rounded-2xl bg-cream p-3">
@@ -95,11 +119,16 @@ export default function TicketPage() {
               ))}
             </ul>
             <div className="mt-2 flex items-center justify-between border-t border-sand pt-3">
-              <span className="flex items-center gap-1 text-sm font-bold"><CreditCard className="h-4 w-4" />{t.paymentStatus === 'PAID' ? '결제 완료' : '현장 결제 예정'}</span>
+              <span className="flex items-center gap-1 text-sm font-bold"><CreditCard className="h-4 w-4" />{cancelled ? '결제 금액' : t.paymentStatus === 'PAID' ? '결제 완료' : '현장 결제 예정'}</span>
               <span className="tabular text-lg font-extrabold text-burgundy">{won(t.totalAmount)}</span>
             </div>
             <p className="mt-2 text-xs text-brown/70">접수 {timeKST(t.createdAt)} · 호출 {timeKST(t.calledAt)} · 수령 {timeKST(t.completedAt)}</p>
           </section>
+          {key && (
+            <Button variant="danger" className="h-12 w-full" loading={busy} onClick={cancel}>
+              예약 취소
+            </Button>
+          )}
           <p className="text-center text-xs text-brown/60">이 화면은 3초마다 자동으로 새로고침됩니다.</p>
         </div>
       )}

@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" font-family="Pretendard, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 834" font-family="Pretendard, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3e2a1c"/></marker>
     <marker id="arrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7a1f2b"/></marker>
   </defs>
-  <rect width="1200" height="680" fill="#fbf6ec"/>
+  <rect width="1200" height="834" fill="#fbf6ec"/>
   <text x="40" y="48" font-size="26" font-weight="800" fill="#7a1f2b">빵차례(BreadTurn) AWS 시스템 구성도</text>
   <text x="40" y="74" font-size="14" fill="#6b4423">성심당 대전 본점 시범 운영 · EC2 + Amazon RDS MySQL · 3초 Polling</text>
 
@@ -14,7 +14,7 @@
     <text x="110" y="168" font-size="16" font-weight="700" fill="#3e2a1c">손님</text>
     <text x="110" y="188" font-size="13" fill="#6b4423">휴대폰 브라우저</text>
     <text x="110" y="206" font-size="13" fill="#6b4423">/customer</text>
-    <text x="60" y="228" font-size="12" fill="#6b4423">메뉴·잔여수량·예약·내 상태</text>
+    <text x="60" y="228" font-size="12" fill="#6b4423">재고·예약·대기표·예약 취소</text>
 
     <rect x="40" y="290" width="200" height="110" rx="14" fill="#fff" stroke="#e6d6bb" stroke-width="2"/>
     <rect x="58" y="312" width="44" height="30" rx="4" fill="none" stroke="#3e2a1c" stroke-width="3"/><path d="M70 350h20" stroke="#3e2a1c" stroke-width="3"/>
@@ -55,8 +55,8 @@
   <text x="676" y="330" font-size="12.5" fill="#6b4423">127.0.0.1:4000 (REST API)</text>
   <text x="676" y="350" font-size="12.5" fill="#6b4423">· JWT 관리자 인증</text>
   <text x="676" y="368" font-size="12.5" fill="#6b4423">· 영업일별 모바일 접수 확인</text>
-  <text x="676" y="386" font-size="12.5" fill="#6b4423">· 예약 = 원자적 트랜잭션</text>
-  <text x="676" y="404" font-size="12.5" fill="#6b4423">  (재고차감+번호발급+저장)</text>
+  <text x="676" y="386" font-size="12.5" fill="#6b4423">· 모바일 80% 한도 검증</text>
+  <text x="676" y="404" font-size="12.5" fill="#6b4423">· 예약 취소와 재고 복구</text>
   <rect x="672" y="414" width="190" height="22" rx="6" fill="#7a1f2b"/>
   <text x="686" y="430" font-size="11.5" font-weight="700" fill="#fbf6ec">PM2 · 자동 재시작 · 부팅 기동</text>
 
@@ -85,7 +85,7 @@
 
 
   <text x="950" y="490" font-size="12" fill="#4f6b3a">모바일 예약 설정 저장</text>
-  <text x="950" y="508" font-size="12" fill="#4f6b3a">새 영업일 기본 OFF</text>
+  <text x="950" y="508" font-size="12" fill="#4f6b3a">취소 이력 · 순예약량</text>
   <!-- arrows -->
   <path d="M240 185 C290 185 300 330 405 330" fill="none" stroke="#3e2a1c" stroke-width="2.2" marker-end="url(#arr)"/>
   <path d="M240 345 C300 345 320 350 405 350" fill="none" stroke="#3e2a1c" stroke-width="2.2" marker-end="url(#arr)"/>
@@ -97,4 +97,16 @@
   <path d="M870 510 C920 510 920 400 950 400" fill="none" stroke="#4f6b3a" stroke-width="2.5" marker-end="url(#arr)"/>
   <text x="905" y="530" font-size="11" font-weight="700" fill="#4f6b3a">TLS</text>
 
+  <g font-size="15" fill="#3e2a1c">
+    <rect x="40" y="664" width="548" height="142" rx="14" fill="#fff" stroke="#b9824a"/>
+    <text x="62" y="698" fill="#7a1f2b" font-size="18" font-weight="800">모바일 예약 자동 제어 · 소진율 80%</text>
+    <text x="62" y="728">영업일 전체 순예약량 ÷ 누적 생산량 × 100</text>
+    <text x="62" y="754">생산량 0개 또는 한도 소진 시 제한 · 현장 접수는 잔여 재고까지</text>
+    <text x="62" y="780">추가 생산·취소로 한도 회복 시 영업 중 수동 ON이면 재개</text>
+    <rect x="612" y="664" width="548" height="142" rx="14" fill="#fff" stroke="#4f6b3a"/>
+    <text x="634" y="698" fill="#4f6b3a" font-size="18" font-weight="800">모바일 예약 취소 · 재고 복구</text>
+    <text x="634" y="728">영업 중 대기·호출 상태에서 예약 요청 키 확인</text>
+    <text x="634" y="754">지점 잠금 → 취소 기록과 품목별 재고 복구 → 함께 커밋</text>
+    <text x="634" y="780">대기번호 보존 · 중복 복구 방지 · 취소분은 매출에서 제외</text>
+  </g>
 </svg>
