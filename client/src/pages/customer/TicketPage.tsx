@@ -34,16 +34,10 @@ export default function TicketPage() {
 
   async function cancel() {
     if (!t || (!key && !onsite) || busy) return
-    const code = onsite ? window.prompt('현장 접수 때 받은 취소 코드 10자리를 입력하세요. 코드가 없으면 직원에게 요청하세요.')?.trim() : null
-    if (onsite && !code) return
-    if (code && !/^[a-fA-F0-9]{10}$/.test(code)) {
-      toast('error', '취소 코드 10자리를 확인하세요.')
-      return
-    }
     if (!window.confirm(`${t.ticketNo}번 예약을 취소할까요? 예약한 빵 전체가 재고로 돌아가며 대기번호는 복구할 수 없습니다.`)) return
     setBusy(true)
     try {
-      if (code) await api.cancelByCode(t.ticketNo, t.bizDate, code)
+      if (onsite) await api.cancelOnsiteTicket(t.ticketNo, t.bizDate)
       else if (key) await api.cancelTicket(t.ticketNo, t.bizDate, key)
       toast('success', '예약이 취소되었습니다.')
     } catch (e) {

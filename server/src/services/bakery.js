@@ -4,18 +4,12 @@
  * - 라우터(HTTP)와 분리해 두어 테스트/재사용이 쉽다.
  */
 import { badRequest, conflict, notFound } from '../errors.js';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { todaySeoul } from '../time.js';
 
 export const TICKET_FLOW = { WAITING: 'CALLED', CALLED: 'COMPLETED' };
 
-// 접수 직원에게만 전달한다. 공개 대기번호 조회에는 포함하지 않는다.
-export function onsiteCode(secret, storeId, ticketId) {
-  return createHmac('sha256', secret).update(`onsite-cancel:${storeId}:${ticketId}`)
-    .digest('hex').slice(0, 10).toUpperCase();
-}
-
-export function createBakeryService(db, secret) {
+export function createBakeryService(db) {
   // ---------- 조회 헬퍼 ----------
   // 기존 상태 제약과 원래 접수 내역은 보존하고, 조회 시 취소 기록을 우선한다.
   const ticketRows = `(
@@ -309,16 +303,19 @@ export function createBakeryService(db, secret) {
     return (await q.tickets.all(dayId)).map((t) => ({ ...formatTicket(t), items: byTicket.get(t.id) || [] }));
   }
 
-  const cancelReservation = db.write(async (storeId, ticketNo, { bizDate, requestKey, code }) => {
+  const cancelReservation = db.write(async (storeId, ticketNo, { bizDate, requestKey, channel }) => {
     const day = await requireOpenDay(storeId);
     if (day.biz_date !== bizDate) throw conflict('DAY_CHANGED', '영업일이 변경되었습니다.');
     const ticket = await q.ticketByNo.get(day.id, ticketNo);
-    const owned = ticket?.channel === 'ONSITE'
-      ? Boolean(code && secret && timingSafeEqual(Buffer.from(code), Buffer.from(onsiteCode(secret, storeId, ticket.id))))
-      : ticket && requestKey && await db.prepare(
-      'SELECT 1 FROM reservation_requests WHERE request_key = ? AND ticket_id = ?'
-    ).get(requestKey, ticket.id);
-    if (!owned) throw notFound('예약 정보를 확인할 수 없습니다. 취소 코드를 확인하거나 직원에게 문의하세요.');
+    if (!ticket) throw notFound('대기표를 찾을 수 없습니다.');
+    if (ticket.channel === 'ONSITE') {
+      if (channel !== 'ONSITE') throw notFound('현장 예약 정보를 확인하세요.');
+    } else {
+      const owned = requestKey && await db.prepare(
+        'SELECT 1 FROM reservation_requests WHERE request_key = ? AND ticket_id = ?'
+      ).get(requestKey, ticket.id);
+      if (!owned) throw notFound('예약한 브라우저에서 취소해 주세요.');
+    }
     return cancelAndRestore(storeId, day, ticket);
   });
 

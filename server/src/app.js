@@ -1,12 +1,12 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import { AppError } from './errors.js';
-import { createBakeryService, onsiteCode } from './services/bakery.js';
+import { createBakeryService } from './services/bakery.js';
 import { readAdmin, requireAdmin, signToken } from './auth.js';
 import { parse, schemas } from './validation.js';
 
 export function createApp(db, config) {
-  const svc = createBakeryService(db, config.jwtSecret);
+  const svc = createBakeryService(db);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // Nginx 뒤에서 동작
@@ -49,7 +49,6 @@ export function createApp(db, config) {
       partySize: body.partySize,
       items: body.items,
     });
-    if (channel === 'ONSITE') ticket.cancelCode = onsiteCode(config.jwtSecret, store.id, ticket.id);
     res.status(201).json(ticket);
   });
 

@@ -567,21 +567,20 @@ describe('모바일 예약 취소', () => {
   });
 
   const cancelByStaff = id => request(app).post('/api/admin/tickets/' + id + '/cancel').set(auth());
-  const cancelByCode = (t, code) => request(app).post(S + '/tickets/' + t.ticketNo + '/cancel')
-    .send({ bizDate: t.bizDate, code });
+  const cancelFromTicket = t => request(app).post(S + '/tickets/' + t.ticketNo + '/cancel')
+    .send({ bizDate: t.bizDate, channel: 'ONSITE' });
 
-  test('현장 고객은 호출 후 코드로 직접 취소하고, 직원 중복 취소도 재고는 한 번만 복구', async () => {
+  test('현장 고객은 호출 후 입력 없이 직접 취소하고, 직원 중복 취소도 재고는 한 번만 복구', async () => {
     await produce(breads[0].id, 10).expect(201);
     const before = await snapshot();
     const onsite = (await onsiteReserve([{ breadId: breads[0].id, quantity: 2 }]).expect(201)).body;
-    assert.match(onsite.cancelCode, /^[A-F0-9]{10}$/);
+    assert.equal(onsite.cancelCode, undefined);
     await change(onsite, 'CALLED').expect(200);
     const view = (await request(app).get(S + '/tickets/' + onsite.ticketNo).expect(200)).body;
     assert.equal(view.cancelCode, undefined);
-    const wrong = (onsite.cancelCode[0] === 'A' ? 'B' : 'A') + onsite.cancelCode.slice(1);
-    await cancelByCode(onsite, wrong).expect(404);
+    await cancelFromTicket({ ...onsite, bizDate: '2001-01-01' }).expect(409);
     assert.equal((await snapshot()).stockPolicy.remaining, before.stockPolicy.remaining - 2);
-    const result = await cancelByCode(onsite, onsite.cancelCode.toLowerCase()).expect(200);
+    const result = await cancelFromTicket(onsite).expect(200);
     assert.equal(result.body.status, 'CANCELLED');
     await cancelByStaff(onsite.id).expect(200);
     await change(onsite, 'COMPLETED').expect(409);
@@ -591,11 +590,12 @@ describe('모바일 예약 취소', () => {
   test('현장 대기 중 직원 대리 취소, 관리자 권한과 접수 경로 확인', async () => {
     const mobile = await reserve();
     await cancelByStaff(mobile.ticket.id).expect(404);
+    await cancelFromTicket(mobile.ticket).expect(404);
     await cancel(mobile.ticket, mobile.requestKey).expect(200);
     const before = await snapshot();
     const onsite = (await onsiteReserve([{ breadId: breads[0].id, quantity: 1 }]).expect(201)).body;
     await request(app).post('/api/admin/tickets/' + onsite.id + '/cancel').expect(401);
-    const results = await Promise.all([cancelByStaff(onsite.id), cancelByCode(onsite, onsite.cancelCode)]);
+    const results = await Promise.all([cancelByStaff(onsite.id), cancelFromTicket(onsite)]);
     assert.ok(results.every(r => r.status === 200 && r.body.status === 'CANCELLED'));
     assert.deepEqual((await snapshot()).stockPolicy, before.stockPolicy);
     await change(onsite, 'CALLED').expect(409);
@@ -606,7 +606,7 @@ describe('모바일 예약 취소', () => {
     await change(onsite, 'CALLED').expect(200);
     await change(onsite, 'COMPLETED').expect(200);
     await cancelByStaff(onsite.id).expect(409);
-    await cancelByCode(onsite, onsite.cancelCode).expect(409);
+    await cancelFromTicket(onsite).expect(409);
   });
 
   test('타인의 키로 현장 예약 취소 불가, 마감 후에는 양쪽 취소 불가', async () => {
@@ -615,7 +615,7 @@ describe('모바일 예약 취소', () => {
     await cancel(onsite, requestKey).expect(404);
     await request(app).post('/api/admin/business-days/close').set(auth()).expect(200);
     await cancel(ticket, requestKey).expect(409);
-    await cancelByCode(onsite, onsite.cancelCode).expect(409);
+    await cancelFromTicket(onsite).expect(409);
     await cancelByStaff(onsite.id).expect(409);
   });
 });

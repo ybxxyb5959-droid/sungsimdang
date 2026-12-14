@@ -66,7 +66,6 @@ export interface Ticket {
 }
 
 export interface ReservationResult {
-  cancelCode?: string
   id: number
   ticketNo: number
   channel: Channel

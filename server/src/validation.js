@@ -25,7 +25,7 @@ export const schemas = {
   ticketStatus: z.object({ status: z.enum(['CALLED', 'COMPLETED']) }),
   cancellation: z.union([
     z.object({ bizDate: z.iso.date(), requestKey: z.string().regex(/^[a-f0-9]{32}$/) }),
-    z.object({ bizDate: z.iso.date(), code: z.string().trim().regex(/^[a-fA-F0-9]{10}$/).toUpperCase() }),
+    z.object({ bizDate: z.iso.date(), channel: z.literal('ONSITE') }),
   ]),
   mobile: z.object({ dayId: z.number().int().positive(), enabled: z.boolean() }),
   openDay: z.object({

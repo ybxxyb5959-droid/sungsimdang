@@ -84,7 +84,7 @@ sequenceDiagram
     participant D as RDS MySQL
     C->>A: 취소 요청 및 접수 경로에 맞는 인증 정보 전송
     A->>D: 트랜잭션 시작 및 지점 행 SELECT FOR UPDATE
-    A->>D: 영업일과 모바일 요청 키 또는 현장 코드·직원 권한 확인
+    A->>D: 영업일 및 접수 경로 확인, 모바일은 예약 키 검증
     break 이미 취소된 예약
       A->>D: COMMIT
       A-->>C: 기존 취소 상태 반환
