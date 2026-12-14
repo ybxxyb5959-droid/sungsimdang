@@ -1,0 +1,243 @@
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { openDb } from '../src/db.js';
+import { createApp } from '../src/app.js';
+import { seed } from '../src/seed.js';
+import { createBakeryService } from '../src/services/bakery.js';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'breadturn-test-'));
+const config = {
+  dbPath: path.join(tmpDir, 'test.db'),
+  jwtSecret: 'test-secret',
+  adminUsername: 'admin',
+  adminPassword: 'pw1234',
+  defaultStoreCode: 'DJ-MAIN',
+};
+const S = '/api/stores/DJ-MAIN';
+
+let db, app, token, breads;
+
+async function login() {
+  const r = await request(app).post('/api/admin/login').send({ username: 'admin', password: 'pw1234' });
+  assert.equal(r.status, 200);
+  return r.body.token;
+}
+const auth = () => ({ Authorization: `Bearer ${token}` });
+const produce = (breadId, quantity) =>
+  request(app).post('/api/admin/productions').set(auth()).send({ breadId, quantity });
+const mobileReserve = (items, name = '김손님') =>
+  request(app).post(`${S}/reservations`).send({ customerName: name, phoneLast4: '1234', items });
+const onsiteReserve = (items) => request(app).post(`${S}/reservations`).set(auth()).send({ items });
+const stockOf = async (breadId) => (await request(app).get(S)).body.breads.find((b) => b.id === breadId);
+
+before(async () => {
+  db = openDb(config.dbPath);
+  seed(db, config);
+  app = createApp(db, config);
+  token = await login();
+  breads = (await request(app).get(S)).body.breads;
+});
+after(() => {
+  db.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe('기본 동작', () => {
+  test('빵 4종, 생산 전에는 모두 품절', () => {
+    assert.equal(breads.length, 4);
+    assert.ok(breads.every((b) => b.remaining === 0 && b.soldOut));
+  });
+
+  test('생산수량 등록 → 남은 수량 표시, 회차 증가', async () => {
+    const r1 = await produce(breads[0].id, 10);
+    assert.equal(r1.status, 201);
+    assert.equal(r1.body.roundNo, 1);
+    const r2 = await produce(breads[0].id, 5);
+    assert.equal(r2.body.roundNo, 2);
+    const s = await stockOf(breads[0].id);
+    assert.equal(s.produced, 15);
+    assert.equal(s.remaining, 15);
+    assert.equal(s.soldOut, false);
+  });
+
+  test('관리자 API는 인증 필요', async () => {
+    const r = await request(app).post('/api/admin/productions').send({ breadId: breads[0].id, quantity: 3 });
+    assert.equal(r.status, 401);
+    const bad = await request(app).post('/api/admin/login').send({ username: 'admin', password: 'wrong' });
+    assert.equal(bad.status, 401);
+  });
+
+  test('서버 측 입력값 검증', async () => {
+    const r1 = await mobileReserve([]);
+    assert.equal(r1.status, 400);
+    const r2 = await request(app).post(`${S}/reservations`).send({ customerName: 'a', phoneLast4: '12ab', items: [{ breadId: breads[0].id, quantity: 1 }] });
+    assert.equal(r2.status, 400);
+    const r3 = await produce(breads[0].id, -5);
+    assert.equal(r3.status, 400);
+    const r4 = await mobileReserve([{ breadId: breads[0].id, quantity: 99 }]);
+    assert.equal(r4.status, 400);
+  });
+});
+
+describe('시험 요구 테스트', () => {
+  test('1) 마지막 재고 1개에 동시에 두 건 예약 → 1건만 성공', async () => {
+    const b = breads[1];
+    await produce(b.id, 1);
+    const [a, c] = await Promise.all([
+      mobileReserve([{ breadId: b.id, quantity: 1 }], '동시A'),
+      onsiteReserve([{ breadId: b.id, quantity: 1 }]),
+    ]);
+    const statuses = [a.status, c.status].sort();
+    assert.deepEqual(statuses, [201, 409]);
+    const fail = a.status === 409 ? a : c;
+    assert.equal(fail.body.error.code, 'SOLD_OUT');
+    const s = await stockOf(b.id);
+    assert.equal(s.remaining, 0);
+    assert.equal(s.soldOut, true);
+  });
+
+  test('1-b) 별도 DB 연결 2개(다중 프로세스 가정)에서도 초과 예약 불가', () => {
+    const db2 = openDb(config.dbPath);
+    const svc1 = createBakeryService(db);
+    const svc2 = createBakeryService(db2);
+    const storeId = svc1.getStore('DJ-MAIN').id;
+    const b = breads[2];
+    svc1.addProduction(storeId, b.id, 1, 't');
+    const input = { channel: 'MOBILE', customerName: 'X', phoneLast4: '0000', items: [{ breadId: b.id, quantity: 1 }] };
+    const results = [svc1, svc2].map((s) => {
+      try { return s.createReservation(storeId, input).ticketNo; } catch (e) { return e.code; }
+    });
+    assert.equal(results.filter((r) => typeof r === 'number').length, 1);
+    assert.ok(results.includes('SOLD_OUT'));
+    db2.close();
+  });
+
+  test('2) 현장·모바일 대기번호는 하나의 순번으로 중복 없이 발급', async () => {
+    const b = breads[0];
+    const reqs = [];
+    for (let i = 0; i < 10; i++) {
+      reqs.push(i % 2 ? onsiteReserve([{ breadId: b.id, quantity: 1 }]) : mobileReserve([{ breadId: b.id, quantity: 1 }], `손님${i}`));
+    }
+    const res = await Promise.all(reqs);
+    assert.ok(res.every((r) => r.status === 201));
+    const nos = res.map((r) => r.body.ticketNo);
+    assert.equal(new Set(nos).size, nos.length, '중복 번호 없음');
+    const channels = new Set(res.map((r) => r.body.channel));
+    assert.deepEqual([...channels].sort(), ['MOBILE', 'ONSITE']);
+    const dash = await request(app).get('/api/admin/dashboard').set(auth());
+    const all = dash.body.tickets.map((t) => t.ticketNo);
+    assert.deepEqual(all, [...all].sort((x, y) => x - y), '번호순 정렬');
+    assert.deepEqual(all, Array.from({ length: all.length }, (_, i) => i + 1), '1부터 빈틈없이 순차');
+  });
+
+  test('3) 여러 빵 중 하나라도 재고 부족 → 전체 롤백', async () => {
+    const ok = breads[0];
+    const short = breads[3];
+    await produce(short.id, 2);
+    const beforeOk = await stockOf(ok.id);
+    const beforeDash = await request(app).get('/api/admin/dashboard').set(auth());
+    const r = await mobileReserve([{ breadId: ok.id, quantity: 2 }, { breadId: short.id, quantity: 2 }, { breadId: short.id, quantity: 1 }]);
+    // 같은 빵 중복 입력은 합산(3개) → 1인 최대 2개 초과로 400
+    assert.equal(r.status, 400);
+    // short 재고 2개 중 1개를 먼저 소진
+    assert.equal((await mobileReserve([{ breadId: short.id, quantity: 1 }])).status, 201);
+    const before2 = await stockOf(ok.id);
+    const r2 = await mobileReserve([{ breadId: ok.id, quantity: 2 }, { breadId: short.id, quantity: 2 }]);
+    assert.equal(r2.status, 409);
+    assert.equal(r2.body.error.code, 'INSUFFICIENT_STOCK');
+    const after = await stockOf(ok.id);
+    assert.equal(after.remaining, before2.remaining, '앞서 차감된 빵도 원복');
+    assert.equal(beforeOk.remaining, before2.remaining);
+    const afterDash = await request(app).get('/api/admin/dashboard').set(auth());
+    assert.equal(afterDash.body.tickets.length, beforeDash.body.tickets.length + 1, '실패한 건은 대기번호도 발급 안 됨');
+  });
+
+  test('4) 호출 → 수령 완료 상태 변경 + 앞 대기 인원', async () => {
+    const dash = await request(app).get('/api/admin/dashboard').set(auth());
+    const [t1, t2, t3] = dash.body.tickets;
+    let s3 = await request(app).get(`${S}/tickets/${t3.ticketNo}`);
+    assert.equal(s3.body.status, 'WAITING');
+    assert.equal(s3.body.waitingAhead, 2);
+
+    // 순서 건너뛰기 불가: WAITING → COMPLETED
+    const skip = await request(app).patch(`/api/admin/tickets/${t1.id}/status`).set(auth()).send({ status: 'COMPLETED' });
+    assert.equal(skip.status, 409);
+
+    const c = await request(app).patch(`/api/admin/tickets/${t1.id}/status`).set(auth()).send({ status: 'CALLED' });
+    assert.equal(c.status, 200);
+    assert.equal(c.body.status, 'CALLED');
+    s3 = await request(app).get(`${S}/tickets/${t3.ticketNo}`);
+    assert.equal(s3.body.waitingAhead, 1);
+    assert.equal(s3.body.queue.currentCalledNo, t1.ticketNo);
+
+    const done = await request(app).patch(`/api/admin/tickets/${t1.id}/status`).set(auth()).send({ status: 'COMPLETED' });
+    assert.equal(done.body.status, 'COMPLETED');
+    assert.equal(done.body.paymentStatus, 'PAID');
+    const again = await request(app).patch(`/api/admin/tickets/${t1.id}/status`).set(auth()).send({ status: 'CALLED' });
+    assert.equal(again.status, 409);
+
+    const me = await request(app).get(`${S}/tickets/${t1.ticketNo}`);
+    assert.equal(me.body.status, 'COMPLETED');
+    assert.ok(t2);
+  });
+
+  test('5) 서버 재시작(DB 재연결) 후 데이터 유지', async () => {
+    const before = (await request(app).get('/api/admin/dashboard').set(auth())).body;
+    db.close();
+    db = openDb(config.dbPath);
+    seed(db, config); // 재시작 시 seed 가 데이터를 덮어쓰지 않아야 함
+    app = createApp(db, config);
+    const after = (await request(app).get('/api/admin/dashboard').set(auth())).body;
+    assert.equal(after.tickets.length, before.tickets.length);
+    assert.deepEqual(after.breads.map((b) => b.remaining), before.breads.map((b) => b.remaining));
+    assert.equal(after.tickets[0].status, 'COMPLETED');
+  });
+
+  test('6) 영업 마감 → 신규 예약 차단, 다음 영업일 번호 1번부터, 이전 내역 보존', async () => {
+    const today = (await request(app).get(S)).body.day.bizDate;
+    const beforeReport = (await request(app).get(`/api/admin/reports/${today}`).set(auth())).body;
+
+    const close = await request(app).post('/api/admin/business-days/close').set(auth());
+    assert.equal(close.status, 200);
+    assert.equal(close.body.status, 'CLOSED');
+
+    const blocked = await mobileReserve([{ breadId: breads[0].id, quantity: 1 }]);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.error.code, 'BUSINESS_CLOSED');
+    const prod = await produce(breads[0].id, 5);
+    assert.equal(prod.status, 409);
+
+    // 같은 날짜 재오픈 불가
+    const reopen = await request(app).post('/api/admin/business-days/open').set(auth()).send({ bizDate: today });
+    assert.equal(reopen.status, 409);
+
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    const tomorrow = d.toISOString().slice(0, 10);
+    const open = await request(app).post('/api/admin/business-days/open').set(auth()).send({ bizDate: tomorrow });
+    assert.equal(open.status, 201);
+
+    const snap = (await request(app).get(S)).body;
+    assert.equal(snap.day.bizDate, tomorrow);
+    assert.ok(snap.breads.every((b) => b.remaining === 0), '빵 재고는 영업일마다 새로 시작');
+
+    await produce(breads[0].id, 3);
+    const t = await mobileReserve([{ breadId: breads[0].id, quantity: 1 }]);
+    assert.equal(t.status, 201);
+    assert.equal(t.body.ticketNo, 1, '대기번호는 영업일별로 1번부터');
+
+    const oldReport = (await request(app).get(`/api/admin/reports/${today}`).set(auth())).body;
+    assert.equal(oldReport.day.status, 'CLOSED');
+    assert.equal(oldReport.tickets.length, beforeReport.tickets.length);
+    assert.deepEqual(oldReport.breads, beforeReport.breads);
+    assert.ok(oldReport.tickets.some((x) => x.status === 'COMPLETED'));
+    assert.ok(oldReport.tickets.some((x) => x.status === 'WAITING'), '최종 상태가 그대로 보존');
+
+    const days = (await request(app).get('/api/admin/business-days').set(auth())).body;
+    assert.equal(days.length, 2);
+  });
+});

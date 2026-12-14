@@ -1,0 +1,101 @@
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, BellRing, Check, CreditCard, PartyPopper, RefreshCw, Users } from 'lucide-react'
+import { api } from '../../lib/api'
+import { usePolling } from '../../lib/usePolling'
+import { CHANNEL_LABEL, timeKST, won } from '../../lib/format'
+import { ErrorBox, Spinner, StatusBadge } from '../../components/ui'
+import type { TicketStatus } from '../../lib/types'
+
+const STEPS: { key: TicketStatus; label: string }[] = [
+  { key: 'WAITING', label: '대기' },
+  { key: 'CALLED', label: '호출' },
+  { key: 'COMPLETED', label: '수령 완료' },
+]
+
+export default function TicketPage() {
+  const { no } = useParams()
+  const [sp] = useSearchParams()
+  const ticketNo = Number(no)
+  const { data: t, error, updatedAt, refresh } = usePolling(() => api.ticket(ticketNo), 3000, Number.isInteger(ticketNo) && ticketNo > 0)
+  const stepIdx = t ? STEPS.findIndex((s) => s.key === t.status) : 0
+
+  return (
+    <div className="mx-auto min-h-dvh max-w-md px-5 pb-10">
+      <header className="flex items-center justify-between py-3">
+        <Link to="/customer" className="flex items-center gap-1 text-sm font-semibold text-brown"><ArrowLeft className="h-4 w-4" />빵 목록</Link>
+        <button onClick={refresh} className="flex items-center gap-1 text-xs text-brown/70"><RefreshCw className="h-3.5 w-3.5" />{updatedAt ? updatedAt.toLocaleTimeString('ko-KR', { hour12: false }) : ''}</button>
+      </header>
+
+      {error && <ErrorBox message={error} onRetry={refresh} />}
+      {!t && !error && <Spinner />}
+
+      {t && (
+        <div className="space-y-4">
+          {sp.get('new') && t.status === 'WAITING' && (
+            <p className="rounded-xl bg-leaf/10 px-4 py-2.5 text-center text-sm font-semibold text-leaf">예약이 완료되었습니다. 이 화면을 저장해 두세요.</p>
+          )}
+
+          <section className={`rounded-3xl p-6 text-center shadow-sm ${t.status === 'CALLED' ? 'bg-burgundy text-ivory' : 'bg-white ring-1 ring-sand/60'}`}>
+            <p className={`text-sm font-semibold ${t.status === 'CALLED' ? 'text-ivory/80' : 'text-brown/80'}`}>{t.bizDate} · {CHANNEL_LABEL[t.channel]} 접수 · {t.customerName}님</p>
+            <p className="tabular mt-2 text-8xl font-black leading-none tracking-tight">{t.ticketNo}</p>
+            <p className={`mt-1 text-sm ${t.status === 'CALLED' ? 'text-ivory/80' : 'text-brown/70'}`}>대기번호</p>
+            <div className="mt-4">
+              {t.status === 'WAITING' && (
+                <p className="flex items-center justify-center gap-2 text-lg font-bold">
+                  <Users className="h-5 w-5 text-burgundy" />내 앞 대기 <span className="tabular text-3xl font-black text-burgundy">{t.waitingAhead}</span>명
+                </p>
+              )}
+              {t.status === 'CALLED' && (
+                <p className="flex items-center justify-center gap-2 text-xl font-extrabold"><BellRing className="h-6 w-6 animate-bounce" />차례입니다! 픽업 카운터로 와주세요</p>
+              )}
+              {t.status === 'COMPLETED' && (
+                <p className="flex items-center justify-center gap-2 text-lg font-bold text-leaf"><PartyPopper className="h-5 w-5" />수령이 완료되었습니다. 감사합니다</p>
+              )}
+            </div>
+          </section>
+
+          <ol className="flex items-center rounded-2xl bg-white px-4 py-3 ring-1 ring-sand/60">
+            {STEPS.map((s, i) => (
+              <li key={s.key} className="flex flex-1 items-center last:flex-none">
+                <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${i <= stepIdx ? 'bg-burgundy text-ivory' : 'bg-cream text-brown/60'}`}>
+                  {i < stepIdx ? <Check className="h-4 w-4" /> : i + 1}
+                </span>
+                <span className={`ml-1.5 text-xs font-semibold ${i <= stepIdx ? 'text-cocoa' : 'text-brown/50'}`}>{s.label}</span>
+                {i < STEPS.length - 1 && <span className={`mx-2 h-0.5 flex-1 rounded ${i < stepIdx ? 'bg-burgundy' : 'bg-sand'}`} />}
+              </li>
+            ))}
+          </ol>
+
+          <section className="grid grid-cols-2 gap-3 text-center">
+            <div className="rounded-2xl bg-cream p-3">
+              <p className="text-xs text-brown/80">현재 호출 번호</p>
+              <p className="tabular text-2xl font-extrabold">{t.queue.currentCalledNo ?? '-'}</p>
+            </div>
+            <div className="rounded-2xl bg-cream p-3">
+              <p className="text-xs text-brown/80">전체 대기</p>
+              <p className="tabular text-2xl font-extrabold">{t.queue.waiting}팀</p>
+            </div>
+          </section>
+
+          <section className="rounded-2xl bg-white p-4 ring-1 ring-sand/60">
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="font-bold">예약한 빵</h3>
+              <StatusBadge status={t.status} />
+            </div>
+            <ul className="divide-y divide-sand text-sm">
+              {t.items.map((i) => (
+                <li key={i.breadId} className="tabular flex justify-between py-2"><span>{i.name} × {i.quantity}</span><span>{won(i.unitPrice * i.quantity)}</span></li>
+              ))}
+            </ul>
+            <div className="mt-2 flex items-center justify-between border-t border-sand pt-3">
+              <span className="flex items-center gap-1 text-sm font-bold"><CreditCard className="h-4 w-4" />{t.paymentStatus === 'PAID' ? '결제 완료' : '현장 결제 예정'}</span>
+              <span className="tabular text-lg font-extrabold text-burgundy">{won(t.totalAmount)}</span>
+            </div>
+            <p className="mt-2 text-xs text-brown/70">접수 {timeKST(t.createdAt)} · 호출 {timeKST(t.calledAt)} · 수령 {timeKST(t.completedAt)}</p>
+          </section>
+          <p className="text-center text-xs text-brown/60">이 화면은 3초마다 자동으로 새로고침됩니다.</p>
+        </div>
+      )}
+    </div>
+  )
+}

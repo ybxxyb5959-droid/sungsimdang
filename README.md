@@ -1,0 +1,88 @@
+# 빵차례 (BreadTurn)
+
+성심당 대전 본점 시범 운영용 **빵 예약 + 통합 대기열** 서비스.
+손님은 휴대폰으로 원하는 빵을 예약하면서 대기번호를 받고, 현장 손님은 직원이 같은 시스템으로 접수한다. 예약 순간 빵이 확보되므로 "기다렸는데 바로 앞에서 품절"이 생기지 않는다.
+
+| 화면 | 주소 | 사용자 |
+|---|---|---|
+| 손님 모바일 웹 | `/customer` | 손님 (로그인 없음) |
+| 직원·운영자 웹 | `/admin` | 직원/운영자 (로그인) |
+
+- 시스템 구성도: [docs/architecture.svg](docs/architecture.svg) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Mermaid, ERD)
+- EC2 배포 가이드: [docs/DEPLOY.md](docs/DEPLOY.md)
+- 발표 스크립트·예상 질의응답: [docs/PRESENTATION.md](docs/PRESENTATION.md)
+
+## 기술 스택
+- Frontend: React 19, Vite, TypeScript, Tailwind CSS v4, Lucide 아이콘, React Router
+- Backend: Node.js 22, Express 5, better-sqlite3(SQLite), zod(입력 검증), JWT + bcrypt(관리자 인증)
+- Infra: AWS EC2(Ubuntu) + Nginx + PM2, SQLite 파일은 EBS 볼륨(`/data`)에 저장
+
+## 필수 기능 매핑
+
+| 요구 기능 | 구현 |
+|---|---|
+| 1. 남은 수량·품절 | 운영자가 빵별 회차 생산수량 등록 → 손님 화면 잔여 수량 표시, 0이면 "품절" + 수량 버튼 비활성화, 서버도 예약 거부 |
+| 2. 두 경로 대기 등록 | 모바일(손님 앱)·현장(직원 화면) 모두 **같은 예약 API** `POST /api/stores/:code/reservations`. 관리자 토큰 유무로 서버가 채널 결정 |
+| 3. 통합 대기열 관리 | 두 경로를 번호순 한 목록으로, 대기 → 호출 → 수령 완료 |
+| 4. 손님 상태 조회 | 대기번호로 상태 + 내 앞 대기 인원 + 현재 호출 번호 (3초 자동 갱신) |
+| 5. 영업 종료 후 내역 | 영업일별 빵별 생산/예약/수령/잔여 수량 + 대기번호별 최종 상태 |
+| 6. 데이터 저장 | SQLite 파일(EBS). 서버 재시작·재부팅 후 유지 |
+| 결제 | 실제 결제 없음. 현장 결제 예정 금액 표시 → 수령 완료 시 `PAID` 로 흐름 기록 |
+
+## 폴더 구조
+```
+server/                 Express API
+  src/schema.sql        DB 스키마
+  src/services/bakery.js 핵심 로직 (예약 트랜잭션, 대기열, 영업일, 내역)
+  src/app.js            REST 라우터 + 인증 + 에러 처리
+  scripts/init-db.js    DB 초기화 스크립트
+  tests/api.test.js     요구 테스트 6종 + 인증/검증
+  .env.example
+client/                 React (손님 + 운영 화면)
+  src/pages/customer/   홈(메뉴·예약), 대기표, 번호 조회
+  src/pages/admin/      대기열, 현장 접수, 생산·재고, 영업 내역
+deploy/                 Nginx 설정, EC2 설치/재배포 스크립트
+ecosystem.config.cjs    PM2 설정
+docs/                   구성도, 배포 가이드, 발표 자료
+```
+
+## 로컬 실행
+```bash
+cd server && npm install && npm run db:reset   # 기본 데이터 + 1회차 데모 생산량
+npm run dev                                    # API :4000
+```
+```bash
+cd client && npm install && npm run dev        # http://localhost:5173/customer , /admin
+```
+기본 관리자: `admin` / `breadturn1234` (운영에서는 `.env`의 `ADMIN_PASSWORD`로 변경)
+
+## 테스트
+```bash
+cd server && npm test
+```
+| 테스트 | 검증 내용 |
+|---|---|
+| 1) 마지막 재고 1개 동시 2건 | 1건만 201, 1건 409 SOLD_OUT, 잔여 0 |
+| 1-b) DB 연결 2개 | 다중 프로세스 상황에서도 초과 예약 없음 |
+| 2) 대기번호 중복 방지 | 모바일·현장 10건 동시 → 1~10 빈틈·중복 없음 |
+| 3) 전체 롤백 | 빵 2종 중 1종 부족 → 다른 빵 재고·대기번호 모두 원복 |
+| 4) 상태 변경 | 대기→호출→수령완료, 건너뛰기/역행 409, 앞 대기 인원 감소 |
+| 5) 재시작 후 유지 | DB 재연결 후 대기·재고 동일 |
+| 6) 영업일 변경 | 마감 후 예약·생산 차단, 새 영업일 번호 1번부터, 이전 내역 그대로 |
+
+## API 요약
+| Method | Path | 인증 | 설명 |
+|---|---|---|---|
+| GET | `/api/health` | - | 헬스체크 |
+| GET | `/api/stores/:code` | - | 메뉴·잔여수량·대기 현황 |
+| POST | `/api/stores/:code/reservations` | 선택 | 예약+대기번호 (토큰 있으면 현장) |
+| GET | `/api/stores/:code/tickets/:no` | - | 대기번호 상태 조회 |
+| POST | `/api/admin/login` | - | 로그인 → JWT |
+| GET | `/api/admin/dashboard` | O | 재고 + 통합 대기열 |
+| PATCH | `/api/admin/tickets/:id/status` | O | `CALLED` / `COMPLETED` |
+| GET/POST | `/api/admin/productions` | O | 생산 이력 / 회차 생산 등록 |
+| GET | `/api/admin/business-days` | O | 영업일 목록 |
+| POST | `/api/admin/business-days/open` · `/close` | O | 영업 시작 / 마감 |
+| GET | `/api/admin/reports/:bizDate` | O | 영업 내역 |
+
+> 빵 이미지는 직접 그린 SVG 일러스트, 가격은 시연용 예시 값.

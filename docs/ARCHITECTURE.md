@@ -1,0 +1,95 @@
+# 빵차례 시스템 구성도
+
+![AWS 구성도](./architecture.svg)
+
+## 1. AWS 인프라 (Mermaid)
+
+```mermaid
+flowchart LR
+    C["손님 휴대폰<br/>/customer"] -->|"HTTP :80"| EIP
+    S["직원·운영자 PC<br/>/admin"] -->|"HTTP :80"| EIP
+    subgraph AWS["AWS 서울 리전 ap-northeast-2"]
+      subgraph VPC["VPC · Public Subnet"]
+        EIP(("Elastic IP"))
+        subgraph SG["Security Group: 80 전체 · 22 내 IP"]
+          subgraph EC2["EC2 Ubuntu 24.04 (t3.small)"]
+            NG["Nginx :80<br/>정적 파일 + /api 프록시"]
+            FE["React 빌드<br/>/var/www/breadturn"]
+            PM2["PM2"] --> API["Node.js Express<br/>127.0.0.1:4000"]
+            NG --> FE
+            NG -->|"/api"| API
+            API --> DRV["better-sqlite3<br/>WAL · BEGIN IMMEDIATE"]
+          end
+        end
+        EIP --> NG
+        EBS[("EBS gp3 → /data<br/>breadturn.db")]
+      end
+      SNAP[("EBS Snapshot<br/>일 1회 백업")]
+    end
+    DRV --> EBS
+    EBS -.-> SNAP
+```
+
+## 2. 요청 흐름: 예약 1건
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 손님(모바일) / 직원(현장)
+    participant N as Nginx
+    participant A as Express API
+    participant D as SQLite (EBS)
+    U->>N: POST /api/stores/DJ-MAIN/reservations
+    N->>A: proxy_pass :4000
+    A->>A: zod 입력 검증, 토큰 있으면 ONSITE / 없으면 MOBILE
+    A->>D: BEGIN IMMEDIATE (쓰기 잠금)
+    loop 빵마다
+      A->>D: UPDATE inventory SET reserved+=q WHERE 잔여>=q
+      alt changes = 0
+        A->>D: ROLLBACK
+        A-->>U: 409 SOLD_OUT / INSUFFICIENT_STOCK
+      end
+    end
+    A->>D: UPDATE business_days SET last_ticket_no+1 RETURNING
+    A->>D: INSERT tickets, reservation_items
+    A->>D: COMMIT
+    A-->>U: 201 {ticketNo, waitingAhead, totalAmount}
+    loop 3초마다
+      U->>A: GET 상태 (Polling)
+    end
+```
+
+## 3. 데이터베이스 (ERD)
+
+```mermaid
+erDiagram
+    stores ||--o{ breads : has
+    stores ||--o{ business_days : has
+    stores ||--o{ admins : has
+    business_days ||--o{ inventory : "빵별 재고"
+    business_days ||--o{ production_batches : "생산 회차"
+    business_days ||--o{ tickets : "대기표"
+    breads ||--o{ inventory : ""
+    breads ||--o{ production_batches : ""
+    tickets ||--|{ reservation_items : "예약 빵"
+    breads ||--o{ reservation_items : ""
+
+    stores { int id PK; text code UK; text name }
+    breads { int id PK; int store_id FK; text name; int price; int max_per_order }
+    business_days { int id PK; int store_id FK; text biz_date; text status "OPEN|CLOSED"; int last_ticket_no }
+    inventory { int business_day_id PK; int bread_id PK; int produced_qty; int reserved_qty }
+    production_batches { int id PK; int bread_id FK; int round_no; int quantity }
+    tickets { int id PK; int business_day_id FK; int ticket_no "UNIQUE(day,no)"; text channel "MOBILE|ONSITE"; text status "WAITING|CALLED|COMPLETED"; int total_amount; text payment_status }
+    reservation_items { int id PK; int ticket_id FK; int bread_id FK; int quantity; int unit_price }
+    admins { int id PK; int store_id FK; text username; text password_hash }
+```
+
+| 테이블 | 역할 | 핵심 제약 |
+|---|---|---|
+| stores | 지점 | `code` UNIQUE, 모든 테이블이 `store_id` 참조 → 다지점 확장 |
+| breads | 지점별 메뉴 | 가격, 1인 최대 수량 |
+| business_days | 영업일 + 대기번호 카운터 | `UNIQUE(store_id, biz_date)`, OPEN/CLOSED |
+| inventory | 영업일×빵 재고 | `CHECK(reserved_qty <= produced_qty)` — 초과예약 최후 방어선 |
+| production_batches | 회차별 생산 이력 | `UNIQUE(day, bread, round_no)` |
+| tickets | 통합 대기열 | `UNIQUE(business_day_id, ticket_no)` — 번호 중복 불가 |
+| reservation_items | 예약한 빵 | 예약 시점 단가 저장 |

@@ -1,0 +1,345 @@
+/**
+ * 빵차례 핵심 비즈니스 로직.
+ * - 모든 쓰기 작업은 better-sqlite3 트랜잭션(BEGIN IMMEDIATE)으로 원자적으로 처리한다.
+ * - 라우터(HTTP)와 분리해 두어 테스트/재사용이 쉽다.
+ */
+import { badRequest, conflict, notFound } from '../errors.js';
+import { todaySeoul } from '../time.js';
+
+export const TICKET_FLOW = { WAITING: 'CALLED', CALLED: 'COMPLETED' };
+
+export function createBakeryService(db) {
+  // ---------- 조회 헬퍼 ----------
+  const q = {
+    storeByCode: db.prepare('SELECT * FROM stores WHERE code = ?'),
+    storeById: db.prepare('SELECT * FROM stores WHERE id = ?'),
+    openDay: db.prepare("SELECT * FROM business_days WHERE store_id = ? AND status = 'OPEN' ORDER BY id DESC LIMIT 1"),
+    latestDay: db.prepare('SELECT * FROM business_days WHERE store_id = ? ORDER BY biz_date DESC, id DESC LIMIT 1'),
+    dayByDate: db.prepare('SELECT * FROM business_days WHERE store_id = ? AND biz_date = ?'),
+    days: db.prepare(`
+      SELECT d.*, (SELECT COUNT(*) FROM tickets t WHERE t.business_day_id = d.id) AS ticket_count
+      FROM business_days d WHERE d.store_id = ? ORDER BY d.biz_date DESC, d.id DESC`),
+    activeBreads: db.prepare('SELECT * FROM breads WHERE store_id = ? AND is_active = 1 ORDER BY sort_order, id'),
+    breadsWithStock: db.prepare(`
+      SELECT b.id, b.name, b.description, b.price, b.image_url AS imageUrl, b.max_per_order AS maxPerOrder,
+             COALESCE(i.produced_qty, 0) AS produced, COALESCE(i.reserved_qty, 0) AS reserved,
+             COALESCE(i.produced_qty - i.reserved_qty, 0) AS remaining,
+             (SELECT COUNT(*) FROM production_batches p WHERE p.business_day_id = ? AND p.bread_id = b.id) AS rounds
+      FROM breads b
+      LEFT JOIN inventory i ON i.bread_id = b.id AND i.business_day_id = ?
+      WHERE b.store_id = ? AND b.is_active = 1
+      ORDER BY b.sort_order, b.id`),
+    queueStats: db.prepare(`
+      SELECT
+        SUM(CASE WHEN status = 'WAITING' THEN 1 ELSE 0 END) AS waiting,
+        SUM(CASE WHEN status = 'CALLED' THEN 1 ELSE 0 END) AS called,
+        SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
+        COUNT(*) AS total
+      FROM tickets WHERE business_day_id = ?`),
+    currentCalled: db.prepare(`
+      SELECT ticket_no FROM tickets WHERE business_day_id = ? AND called_at IS NOT NULL
+      ORDER BY called_at DESC, ticket_no DESC LIMIT 1`),
+    tickets: db.prepare('SELECT * FROM tickets WHERE business_day_id = ? ORDER BY ticket_no'),
+    ticketByNo: db.prepare('SELECT * FROM tickets WHERE business_day_id = ? AND ticket_no = ?'),
+    ticketById: db.prepare('SELECT * FROM tickets WHERE id = ? AND store_id = ?'),
+    itemsByDay: db.prepare(`
+      SELECT r.ticket_id, r.bread_id AS breadId, b.name, r.quantity, r.unit_price AS unitPrice
+      FROM reservation_items r JOIN breads b ON b.id = r.bread_id
+      JOIN tickets t ON t.id = r.ticket_id
+      WHERE t.business_day_id = ? ORDER BY r.id`),
+    itemsByTicket: db.prepare(`
+      SELECT r.bread_id AS breadId, b.name, r.quantity, r.unit_price AS unitPrice
+      FROM reservation_items r JOIN breads b ON b.id = r.bread_id WHERE r.ticket_id = ? ORDER BY r.id`),
+    waitingAhead: db.prepare(`
+      SELECT COUNT(*) AS n FROM tickets WHERE business_day_id = ? AND status = 'WAITING' AND ticket_no < ?`),
+    productions: db.prepare(`
+      SELECT p.id, p.bread_id AS breadId, b.name AS breadName, p.round_no AS roundNo, p.quantity,
+             p.created_by AS createdBy, p.created_at AS createdAt
+      FROM production_batches p JOIN breads b ON b.id = p.bread_id
+      WHERE p.business_day_id = ? ORDER BY p.id DESC`),
+  };
+
+  // ---------- 쓰기 문장 ----------
+  const w = {
+    insertDay: db.prepare("INSERT INTO business_days (store_id, biz_date, status) VALUES (?, ?, 'OPEN')"),
+    closeDay: db.prepare("UPDATE business_days SET status = 'CLOSED', closed_at = datetime('now') WHERE id = ? AND status = 'OPEN'"),
+    initInventory: db.prepare(`
+      INSERT OR IGNORE INTO inventory (business_day_id, bread_id, store_id) VALUES (?, ?, ?)`),
+    nextRound: db.prepare(`
+      SELECT COALESCE(MAX(round_no), 0) + 1 AS r FROM production_batches WHERE business_day_id = ? AND bread_id = ?`),
+    insertBatch: db.prepare(`
+      INSERT INTO production_batches (store_id, business_day_id, bread_id, round_no, quantity, created_by)
+      VALUES (?, ?, ?, ?, ?, ?)`),
+    addProduced: db.prepare(`
+      UPDATE inventory SET produced_qty = produced_qty + ?, updated_at = datetime('now')
+      WHERE business_day_id = ? AND bread_id = ?`),
+    // 핵심: "잔여 >= 요청수량" 일 때만 차감되는 조건부 UPDATE (Check-and-Set)
+    reserveStock: db.prepare(`
+      UPDATE inventory SET reserved_qty = reserved_qty + ?, updated_at = datetime('now')
+      WHERE business_day_id = ? AND bread_id = ? AND produced_qty - reserved_qty >= ?`),
+    // 영업일별 대기번호 순차 발급 (OPEN 상태일 때만)
+    nextTicketNo: db.prepare(`
+      UPDATE business_days SET last_ticket_no = last_ticket_no + 1
+      WHERE id = ? AND status = 'OPEN' RETURNING last_ticket_no`),
+    insertTicket: db.prepare(`
+      INSERT INTO tickets (store_id, business_day_id, ticket_no, channel, customer_name, phone_last4, party_size, total_amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+    insertItem: db.prepare(`
+      INSERT INTO reservation_items (ticket_id, bread_id, quantity, unit_price) VALUES (?, ?, ?, ?)`),
+    toCalled: db.prepare(`
+      UPDATE tickets SET status = 'CALLED', called_at = datetime('now') WHERE id = ? AND status = 'WAITING'`),
+    toCompleted: db.prepare(`
+      UPDATE tickets SET status = 'COMPLETED', payment_status = 'PAID', completed_at = datetime('now')
+      WHERE id = ? AND status = 'CALLED'`),
+  };
+
+  // ---------- 지점 / 영업일 ----------
+  function getStore(code) {
+    const store = q.storeByCode.get(code);
+    if (!store) throw notFound('존재하지 않는 지점입니다.');
+    return store;
+  }
+
+  function requireOpenDay(storeId) {
+    const day = q.openDay.get(storeId);
+    if (!day) throw conflict('BUSINESS_CLOSED', '영업 중이 아닙니다. (영업 마감 또는 영업 시작 전)');
+    return day;
+  }
+
+  /** 현재 화면에 보여줄 영업일: 영업 중인 날, 없으면 가장 최근 영업일 */
+  function currentDay(storeId) {
+    return q.openDay.get(storeId) || q.latestDay.get(storeId) || null;
+  }
+
+  const openBusinessDay = db.transaction((storeId, bizDate) => {
+    const date = bizDate || todaySeoul();
+    if (q.openDay.get(storeId)) throw conflict('ALREADY_OPEN', '이미 영업 중인 영업일이 있습니다. 먼저 마감하세요.');
+    if (q.dayByDate.get(storeId, date)) throw conflict('DAY_EXISTS', `${date} 영업일은 이미 존재합니다. (마감된 날은 다시 열 수 없음)`);
+    const latest = q.latestDay.get(storeId);
+    if (latest && latest.biz_date > date) throw badRequest('이전 날짜로 영업일을 열 수 없습니다.');
+    const { lastInsertRowid } = w.insertDay.run(storeId, date);
+    for (const b of q.activeBreads.all(storeId)) w.initInventory.run(lastInsertRowid, b.id, storeId);
+    return db.prepare('SELECT * FROM business_days WHERE id = ?').get(lastInsertRowid);
+  });
+
+  const closeBusinessDay = db.transaction((storeId) => {
+    const day = requireOpenDay(storeId);
+    w.closeDay.run(day.id);
+    return db.prepare('SELECT * FROM business_days WHERE id = ?').get(day.id);
+  });
+
+  // ---------- 메뉴 / 재고 ----------
+  function getBreads(storeId, day) {
+    const dayId = day ? day.id : -1;
+    return q.breadsWithStock.all(dayId, dayId, storeId).map((b) => ({ ...b, soldOut: b.remaining <= 0 }));
+  }
+
+  function getQueueSummary(day) {
+    if (!day) return { waiting: 0, called: 0, completed: 0, total: 0, currentCalledNo: null, lastTicketNo: 0 };
+    const s = q.queueStats.get(day.id);
+    const cur = q.currentCalled.get(day.id);
+    return {
+      waiting: s.waiting || 0,
+      called: s.called || 0,
+      completed: s.completed || 0,
+      total: s.total || 0,
+      currentCalledNo: cur ? cur.ticket_no : null,
+      lastTicketNo: day.last_ticket_no,
+    };
+  }
+
+  function getStoreSnapshot(storeId) {
+    const store = q.storeById.get(storeId);
+    const day = currentDay(storeId);
+    return {
+      store: { id: store.id, code: store.code, name: store.name, address: store.address },
+      day: day ? { id: day.id, bizDate: day.biz_date, status: day.status, openedAt: day.opened_at, closedAt: day.closed_at } : null,
+      breads: getBreads(storeId, day),
+      queue: getQueueSummary(day),
+    };
+  }
+
+  const addProduction = db.transaction((storeId, breadId, quantity, createdBy) => {
+    const day = requireOpenDay(storeId);
+    const bread = db.prepare('SELECT * FROM breads WHERE id = ? AND store_id = ? AND is_active = 1').get(breadId, storeId);
+    if (!bread) throw notFound('해당 지점에 없는 빵입니다.');
+    w.initInventory.run(day.id, breadId, storeId); // 영업 중 신메뉴 대비
+    const { r: roundNo } = w.nextRound.get(day.id, breadId);
+    w.insertBatch.run(storeId, day.id, breadId, roundNo, quantity, createdBy || null);
+    w.addProduced.run(quantity, day.id, breadId);
+    return { breadId, breadName: bread.name, roundNo, quantity };
+  });
+
+  // ---------- 예약 + 대기번호 발급 (핵심 트랜잭션) ----------
+  /**
+   * 재고 확인 → 차감 → 대기번호 생성 → 예약 저장 을 하나의 트랜잭션으로 처리.
+   * 하나라도 실패하면 throw → 전체 ROLLBACK (부분 예약 없음).
+   */
+  const createReservationTx = db.transaction((storeId, input) => {
+    const day = requireOpenDay(storeId);
+
+    // 같은 빵이 여러 번 들어오면 합산
+    const merged = new Map();
+    for (const it of input.items) merged.set(it.breadId, (merged.get(it.breadId) || 0) + it.quantity);
+
+    const breads = new Map(q.activeBreads.all(storeId).map((b) => [b.id, b]));
+    let total = 0;
+    const lines = [];
+    for (const [breadId, quantity] of merged) {
+      const bread = breads.get(breadId);
+      if (!bread) throw badRequest(`존재하지 않는 빵입니다. (id=${breadId})`);
+      if (quantity > bread.max_per_order) throw badRequest(`${bread.name}은(는) 1인 최대 ${bread.max_per_order}개까지 예약할 수 있습니다.`);
+      const res = w.reserveStock.run(quantity, day.id, breadId, quantity);
+      if (res.changes === 0) {
+        const inv = db.prepare('SELECT produced_qty - reserved_qty AS remaining FROM inventory WHERE business_day_id = ? AND bread_id = ?').get(day.id, breadId);
+        const remaining = inv ? inv.remaining : 0;
+        throw conflict(remaining <= 0 ? 'SOLD_OUT' : 'INSUFFICIENT_STOCK',
+          remaining <= 0 ? `${bread.name}이(가) 품절되었습니다.` : `${bread.name} 남은 수량(${remaining}개)이 부족합니다.`,
+          { breadId, remaining });
+      }
+      total += bread.price * quantity;
+      lines.push({ breadId, name: bread.name, quantity, unitPrice: bread.price });
+    }
+
+    const row = w.nextTicketNo.get(day.id);
+    if (!row) throw conflict('BUSINESS_CLOSED', '영업이 마감되었습니다.');
+    const ticketNo = row.last_ticket_no;
+
+    const { lastInsertRowid: ticketId } = w.insertTicket.run(
+      storeId, day.id, ticketNo, input.channel, input.customerName, input.phoneLast4, input.partySize || 1, total,
+    );
+    for (const l of lines) w.insertItem.run(ticketId, l.breadId, l.quantity, l.unitPrice);
+
+    const ahead = q.waitingAhead.get(day.id, ticketNo).n;
+    return {
+      id: Number(ticketId), ticketNo, channel: input.channel, status: 'WAITING',
+      bizDate: day.biz_date, customerName: input.customerName, items: lines,
+      totalAmount: total, paymentStatus: 'PAY_ON_SITE', waitingAhead: ahead,
+    };
+  });
+  // IMMEDIATE: 트랜잭션 시작 시점에 쓰기 잠금 획득 → 다중 프로세스에서도 직렬화
+  const createReservation = (storeId, input) => createReservationTx.immediate(storeId, input);
+
+  // ---------- 대기열 ----------
+  function listQueue(storeId) {
+    const day = currentDay(storeId);
+    if (!day) return { day: null, tickets: [] };
+    return { day: { id: day.id, bizDate: day.biz_date, status: day.status }, tickets: ticketsWithItems(day.id) };
+  }
+
+  function ticketsWithItems(dayId) {
+    const items = q.itemsByDay.all(dayId);
+    const byTicket = new Map();
+    for (const it of items) {
+      if (!byTicket.has(it.ticket_id)) byTicket.set(it.ticket_id, []);
+      byTicket.get(it.ticket_id).push({ breadId: it.breadId, name: it.name, quantity: it.quantity, unitPrice: it.unitPrice });
+    }
+    return q.tickets.all(dayId).map((t) => ({ ...formatTicket(t), items: byTicket.get(t.id) || [] }));
+  }
+
+  const updateTicketStatus = db.transaction((storeId, ticketId, nextStatus) => {
+    const t = q.ticketById.get(ticketId, storeId);
+    if (!t) throw notFound('대기표를 찾을 수 없습니다.');
+    const day = db.prepare('SELECT * FROM business_days WHERE id = ?').get(t.business_day_id);
+    if (day.status !== 'OPEN') throw conflict('BUSINESS_CLOSED', '마감된 영업일의 대기표는 변경할 수 없습니다.');
+    if (TICKET_FLOW[t.status] !== nextStatus) {
+      throw conflict('INVALID_TRANSITION', `상태를 ${t.status} → ${nextStatus} 로 바꿀 수 없습니다. (대기 → 호출 → 수령완료 순서)`);
+    }
+    // 조건부 UPDATE: 다른 직원이 먼저 바꿨다면 changes = 0
+    const res = nextStatus === 'CALLED' ? w.toCalled.run(ticketId) : w.toCompleted.run(ticketId);
+    if (res.changes === 0) throw conflict('INVALID_TRANSITION', '이미 다른 직원이 상태를 변경했습니다.');
+    return formatTicket(q.ticketById.get(ticketId, storeId));
+  });
+
+  /** 손님: 대기번호로 상태 조회 (개인정보는 마스킹) */
+  function getTicketStatus(storeId, ticketNo) {
+    const day = currentDay(storeId);
+    if (!day) throw notFound('영업일 정보가 없습니다.');
+    const t = q.ticketByNo.get(day.id, ticketNo);
+    if (!t) throw notFound(`오늘(${day.biz_date}) 발급된 ${ticketNo}번 대기표가 없습니다.`);
+    const ahead = t.status === 'WAITING' ? q.waitingAhead.get(day.id, ticketNo).n : 0;
+    return {
+      ticketNo: t.ticket_no,
+      bizDate: day.biz_date,
+      dayStatus: day.status,
+      status: t.status,
+      channel: t.channel,
+      customerName: maskName(t.customer_name),
+      waitingAhead: ahead,
+      totalAmount: t.total_amount,
+      paymentStatus: t.payment_status,
+      items: q.itemsByTicket.all(t.id),
+      createdAt: t.created_at,
+      calledAt: t.called_at,
+      completedAt: t.completed_at,
+      queue: getQueueSummary(day),
+    };
+  }
+
+  // ---------- 영업 내역 ----------
+  function listBusinessDays(storeId) {
+    return q.days.all(storeId).map((d) => ({
+      id: d.id, bizDate: d.biz_date, status: d.status, lastTicketNo: d.last_ticket_no,
+      ticketCount: d.ticket_count, openedAt: d.opened_at, closedAt: d.closed_at,
+    }));
+  }
+
+  function getDailyReport(storeId, bizDate) {
+    const day = q.dayByDate.get(storeId, bizDate);
+    if (!day) throw notFound(`${bizDate} 영업일 기록이 없습니다.`);
+    const breads = db.prepare(`
+      SELECT b.id AS breadId, b.name, b.price,
+             i.produced_qty AS produced, i.reserved_qty AS reserved, i.produced_qty - i.reserved_qty AS remaining,
+             COALESCE((SELECT SUM(r.quantity) FROM reservation_items r JOIN tickets t ON t.id = r.ticket_id
+                       WHERE t.business_day_id = i.business_day_id AND r.bread_id = b.id AND t.status = 'COMPLETED'), 0) AS pickedUp,
+             (SELECT COUNT(*) FROM production_batches p WHERE p.business_day_id = i.business_day_id AND p.bread_id = b.id) AS rounds
+      FROM inventory i JOIN breads b ON b.id = i.bread_id
+      WHERE i.business_day_id = ? ORDER BY b.sort_order, b.id`).all(day.id);
+    const tickets = ticketsWithItems(day.id);
+    const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
+    return {
+      day: { id: day.id, bizDate: day.biz_date, status: day.status, openedAt: day.opened_at, closedAt: day.closed_at },
+      breads,
+      tickets,
+      productions: q.productions.all(day.id),
+      totals: {
+        produced: sum(breads, 'produced'),
+        reserved: sum(breads, 'reserved'),
+        remaining: sum(breads, 'remaining'),
+        tickets: tickets.length,
+        mobile: tickets.filter((t) => t.channel === 'MOBILE').length,
+        onsite: tickets.filter((t) => t.channel === 'ONSITE').length,
+        completed: tickets.filter((t) => t.status === 'COMPLETED').length,
+        notPickedUp: tickets.filter((t) => t.status !== 'COMPLETED').length,
+        expectedSales: sum(tickets, 'totalAmount'),
+        paidSales: tickets.filter((t) => t.paymentStatus === 'PAID').reduce((a, t) => a + t.totalAmount, 0),
+      },
+    };
+  }
+
+  function listProductions(storeId) {
+    const day = currentDay(storeId);
+    return day ? q.productions.all(day.id) : [];
+  }
+
+  return {
+    getStore, currentDay, requireOpenDay, openBusinessDay, closeBusinessDay,
+    getStoreSnapshot, addProduction, listProductions, createReservation,
+    listQueue, updateTicketStatus, getTicketStatus, listBusinessDays, getDailyReport,
+  };
+}
+
+function formatTicket(t) {
+  return {
+    id: t.id, ticketNo: t.ticket_no, channel: t.channel, customerName: t.customer_name,
+    phoneLast4: t.phone_last4, partySize: t.party_size, status: t.status,
+    totalAmount: t.total_amount, paymentStatus: t.payment_status,
+    createdAt: t.created_at, calledAt: t.called_at, completedAt: t.completed_at,
+  };
+}
+
+function maskName(name) {
+  if (!name || name.length <= 1) return name;
+  if (name.length === 2) return name[0] + '*';
+  return name[0] + '*'.repeat(name.length - 2) + name[name.length - 1];
+}
