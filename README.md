@@ -46,9 +46,19 @@ ecosystem.config.cjs    PM2 설정
 docs/                   구성도, 배포 가이드, 발표 자료
 ```
 
-## 기존 EC2 전환
+## 현장 우선 접수와 모바일 예약
 
-[배포 가이드](docs/DEPLOY.md)에 따라 시드니 RDS를 준비한 뒤 기존 저장소에서 `git pull --ff-only origin main && bash deploy/migrate-rds.sh`를 실행한다. 초기 영업일, 대기표, 관리자 계정 및 JWT 키를 보존하려면 이전 질문에서 Enter를 누른다.
+영업을 시작하면 모바일 예약은 OFF다. 운영자가 현장 고객을 먼저 접수한 뒤 /admin 상단의 **모바일 예약** 스위치를 ON으로 전환한다. 고객 화면은 3초마다 최신 상태를 확인한다. 다시 OFF로 전환해도 기존 대기표 조회와 호출 알림은 유지된다. 마감하면 두 경로의 신규 접수가 모두 중단된다.
+
+설정은 RDS의 `mobile_reservations`에 영업일별로 저장된다. 설정 변경과 예약 모두 같은 지점 행을 먼저 잠근다. OFF인 동안 모바일 예약 요청은 재고 차감과 순번 발급 전에 HTTP 409 `MOBILE_DISABLED`로 거절된다.
+
+## 기존 RDS 서비스 업데이트
+
+```bash
+cd /home/ubuntu/breadturn && git pull --ff-only origin main && bash deploy/redeploy.sh
+```
+
+재배포 중 `npm run db:migrate`가 기존 DB에 설정 테이블만 추가한다. 최초 적용 시 이미 열린 영업일도 OFF로 표시된다. 이미 저장된 설정은 재배포해도 바뀌지 않는다. 기존 RDS 사용자는 최초 이전 스크립트를 실행하지 않는다.
 
 고객 대기표는 3초 간격으로 조회한다. 대기에서 호출로 바뀌면 영업일과 번호를 기준으로 한 번만 알림을 표시한다. 5.5초 후 알림이 사라져도 수령 안내가 남는다. 백그라운드 푸시는 사용하지 않는다.
 
@@ -91,6 +101,7 @@ cd server && npm test
 | GET | `/api/admin/dashboard` | O | 재고 + 통합 대기열 |
 | PATCH | `/api/admin/tickets/:id/status` | O | `CALLED` / `COMPLETED` |
 | GET/POST | `/api/admin/productions` | O | 생산 이력 / 회차 생산 등록 |
+| PATCH | `/api/admin/business-days/mobile` | O | 현재 영업일의 모바일 예약 변경 `{dayId, enabled}` |
 | GET | `/api/admin/business-days` | O | 영업일 목록 |
 | POST | `/api/admin/business-days/open` · `/close` | O | 영업 시작 / 마감 |
 | GET | `/api/admin/reports/:bizDate` | O | 영업 내역 |

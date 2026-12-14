@@ -43,6 +43,11 @@ sequenceDiagram
     N->>A: proxy_pass :4000
     A->>A: zod 입력 검증, 토큰 있으면 ONSITE / 없으면 MOBILE
     A->>D: START TRANSACTION 후 지점 행 SELECT FOR UPDATE
+    A->>D: 영업일과 mobile_reservations 조회 (설정 없으면 OFF)
+    break 영업 마감 또는 모바일 접수 OFF인 모바일 요청
+      A->>D: ROLLBACK
+      A-->>U: 409 BUSINESS_CLOSED 또는 MOBILE_DISABLED
+    end
     A->>D: 요청 키 확인 (동일 예약이면 기존 대기표 반환)
     loop 빵마다
       A->>D: UPDATE inventory SET reserved+=q WHERE 잔여>=q
@@ -67,6 +72,7 @@ erDiagram
     stores ||--o{ breads : has
     stores ||--o{ business_days : has
     stores ||--o{ admins : has
+    business_days ||--o| mobile_reservations : "모바일 예약 허용"
     business_days ||--o{ inventory : "빵별 재고"
     business_days ||--o{ production_batches : "생산 회차"
     business_days ||--o{ tickets : "대기표"
@@ -99,6 +105,10 @@ erDiagram
         text biz_date
         text status "OPEN|CLOSED"
         int last_ticket_no
+    }
+    mobile_reservations {
+        int business_day_id PK, FK
+        boolean enabled
     }
     inventory {
         int business_day_id PK
@@ -141,6 +151,7 @@ erDiagram
 | stores | 지점 | `code` UNIQUE, 지점별 주요 테이블이 `store_id` 참조 → 다지점 확장 |
 | breads | 지점별 메뉴 | 가격, 1인 최대 수량 |
 | business_days | 영업일 + 대기번호 카운터 | `UNIQUE(store_id, biz_date)`, OPEN/CLOSED |
+| mobile_reservations | 운영자만 영업일별 ON/OFF 변경 | 설정 변경과 예약은 동일 지점 행 잠금 사용 |
 | inventory | 영업일×빵 재고 | `CHECK(reserved_qty <= produced_qty)` — 초과예약 최후 방어선 |
 | production_batches | 회차별 생산 이력 | `UNIQUE(day, bread, round_no)` |
 | tickets | 통합 대기열 | `UNIQUE(business_day_id, ticket_no)` — 번호 중복 불가 |

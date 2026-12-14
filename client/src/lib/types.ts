@@ -33,6 +33,7 @@ export interface BusinessDay {
 }
 
 export interface StoreSnapshot {
+  mobileEnabled: boolean
   store: { id: number; code: string; name: string; address: string }
   day: BusinessDay | null
   breads: Bread[]

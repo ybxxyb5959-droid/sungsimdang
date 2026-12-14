@@ -21,7 +21,7 @@
     <text x="110" y="328" font-size="16" font-weight="700" fill="#3e2a1c">직원 · 운영자</text>
     <text x="110" y="348" font-size="13" fill="#6b4423">매장 PC/태블릿</text>
     <text x="110" y="366" font-size="13" fill="#6b4423">/admin (JWT 로그인)</text>
-    <text x="60" y="388" font-size="12" fill="#6b4423">현장접수·대기열·생산·마감</text>
+    <text x="60" y="388" font-size="12" fill="#6b4423">현장접수·모바일 ON/OFF·마감</text>
 
     <text x="60" y="440" font-size="12" fill="#6b4423">두 화면 모두 3초 간격 Polling</text>
     <text x="60" y="458" font-size="12" fill="#6b4423">Internet → Public IPv4</text>
@@ -54,7 +54,7 @@
   <text x="676" y="310" font-size="16" font-weight="800" fill="#3e2a1c">Node.js + Express</text>
   <text x="676" y="330" font-size="12.5" fill="#6b4423">127.0.0.1:4000 (REST API)</text>
   <text x="676" y="350" font-size="12.5" fill="#6b4423">· JWT 관리자 인증</text>
-  <text x="676" y="368" font-size="12.5" fill="#6b4423">· zod 입력값 검증</text>
+  <text x="676" y="368" font-size="12.5" fill="#6b4423">· 영업일별 모바일 접수 확인</text>
   <text x="676" y="386" font-size="12.5" fill="#6b4423">· 예약 = 원자적 트랜잭션</text>
   <text x="676" y="404" font-size="12.5" fill="#6b4423">  (재고차감+번호발급+저장)</text>
   <rect x="672" y="414" width="190" height="22" rx="6" fill="#7a1f2b"/>
@@ -84,6 +84,8 @@
   </g>
 
 
+  <text x="950" y="490" font-size="12" fill="#4f6b3a">모바일 예약 설정 저장</text>
+  <text x="950" y="508" font-size="12" fill="#4f6b3a">새 영업일 기본 OFF</text>
   <!-- arrows -->
   <path d="M240 185 C290 185 300 330 405 330" fill="none" stroke="#3e2a1c" stroke-width="2.2" marker-end="url(#arr)"/>
   <path d="M240 345 C300 345 320 350 405 350" fill="none" stroke="#3e2a1c" stroke-width="2.2" marker-end="url(#arr)"/>

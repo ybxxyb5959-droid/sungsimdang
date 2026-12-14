@@ -17,7 +17,7 @@ export default function CustomerHome() {
   // 폴링으로 남은 수량이 줄어들면 장바구니 수량도 자동 보정
   useEffect(() => {
     if (!data) return
-    if (data.day?.status !== 'OPEN' || data.breads.every(b => !b.remaining || !cart[b.id])) setSheetOpen(false)
+    if (!data.mobileEnabled || data.day?.status !== 'OPEN' || data.breads.every(b => !b.remaining || !cart[b.id])) setSheetOpen(false)
     setCart((c) => {
       let changed = false
       const next = { ...c }
@@ -36,6 +36,7 @@ export default function CustomerHome() {
   const totalQty = selected.reduce((a, s) => a + s.qty, 0)
   const totalAmount = selected.reduce((a, s) => a + s.qty * s.bread.price, 0)
   const isOpen = data?.day?.status === 'OPEN'
+  const canReserve = isOpen && data.mobileEnabled
 
   return (
     <div className="mx-auto min-h-dvh max-w-md pb-32">
@@ -55,6 +56,11 @@ export default function CustomerHome() {
 
         {data && (
           <>
+            {isOpen && !canReserve && (
+              <p role="status" className="rounded-2xl bg-cream px-4 py-3 text-sm font-semibold text-brown ring-1 ring-sand">
+                현재 현장 고객 우선 접수 중입니다. 모바일 예약은 우선 접수 종료 후 시작됩니다.
+              </p>
+            )}
             {!isOpen && (
               <div className="rounded-2xl bg-cocoa px-4 py-3 text-sm text-ivory">
                 <p className="font-bold">{data.day ? '오늘 영업이 마감되었습니다.' : '영업 준비 중입니다.'}</p>
@@ -87,7 +93,7 @@ export default function CustomerHome() {
               </div>
               <ul className="space-y-3">
                 {data.breads.map((b) => (
-                  <BreadCard key={b.id} bread={b} qty={cart[b.id] ?? 0} disabled={!isOpen}
+                  <BreadCard key={b.id} bread={b} qty={cart[b.id] ?? 0} disabled={!canReserve}
                     onChange={(v) => setCart((c) => ({ ...c, [b.id]: v }))} />
                 ))}
               </ul>
@@ -108,14 +114,14 @@ export default function CustomerHome() {
               <p className="text-xs text-brown/80">{totalQty > 0 ? `${totalQty}개 선택` : '빵을 선택하세요'}</p>
               <p className="tabular text-lg font-extrabold">{won(totalAmount)}</p>
             </div>
-            <Button className="h-12 px-5 text-base" disabled={totalQty === 0} onClick={() => setSheetOpen(true)}>
+            <Button className="h-12 px-5 text-base" disabled={!canReserve || totalQty === 0} onClick={() => setSheetOpen(true)}>
               <ShoppingBag className="h-5 w-5" /> 예약하고 번호 받기
             </Button>
           </div>
         </div>
       )}
 
-      {sheetOpen && data && isOpen && totalQty > 0 && (
+      {sheetOpen && data && canReserve && totalQty > 0 && (
         <ReserveSheet
           items={selected}
           total={totalAmount}

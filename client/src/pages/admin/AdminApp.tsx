@@ -118,6 +118,20 @@ function DayControl({ dash, onChanged }: { dash: Dashboard; onChanged: () => voi
   const day = dash.day
   const open = day?.status === 'OPEN'
 
+  async function toggleMobile() {
+    if (!open || loading) return
+    setLoading(true)
+    try {
+      const { enabled } = await api.setMobile(day.id, !dash.mobileEnabled)
+      toast('success', enabled ? '모바일 예약을 시작했습니다.' : '모바일 예약을 중지했습니다.')
+    } catch (e) {
+      toast('error', e instanceof ApiError ? e.message : '모바일 예약 설정 실패')
+    } finally {
+      await onChanged()
+      setLoading(false)
+    }
+  }
+
   async function closeDay() {
     const pending = dash.queue.waiting + dash.queue.called
     const msg = pending > 0
@@ -151,10 +165,18 @@ function DayControl({ dash, onChanged }: { dash: Dashboard; onChanged: () => voi
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <span className={`tabular rounded-full px-3 py-1 text-xs font-bold ${open ? 'bg-leaf/10 text-leaf' : 'bg-cocoa text-ivory'}`}>
         {day ? `${day.bizDate} ${open ? '영업 중' : '마감'}` : '영업일 없음'}
       </span>
+      <button type="button" role="switch" aria-label="모바일 예약" aria-checked={open && dash.mobileEnabled}
+        disabled={!open || loading} onClick={toggleMobile}
+        className="flex items-center gap-2 rounded-xl border border-sand bg-white px-3 py-2 text-xs font-bold text-brown disabled:opacity-50">
+        모바일 예약 {open && dash.mobileEnabled ? 'ON' : 'OFF'}
+        <span className={`h-5 w-9 rounded-full p-0.5 transition-colors ${open && dash.mobileEnabled ? 'bg-leaf' : 'bg-brown/40'}`}>
+          <span className={`block h-4 w-4 rounded-full bg-white transition-transform ${open && dash.mobileEnabled ? 'translate-x-4' : ''}`} />
+        </span>
+      </button>
       {open ? (
         <Button variant="danger" className="py-1.5" loading={loading} onClick={closeDay}><PowerOff className="h-4 w-4" />영업 마감</Button>
       ) : (

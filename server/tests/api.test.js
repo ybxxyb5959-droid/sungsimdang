@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import request from 'supertest';
-import { openDb, initialize, settings } from '../src/db.js';
+import { openDb, initialize, migrateMobile, settings } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { seed } from '../src/seed.js';
 import { createBakeryService } from '../src/services/bakery.js';
@@ -35,13 +35,20 @@ const mobileReserve = (items, name = '김손님') =>
 const onsiteReserve = (items) => request(app).post(`${S}/reservations`).set(auth()).send({ items });
 const stockOf = async (breadId) => (await request(app).get(S)).body.breads.find((b) => b.id === breadId);
 
+const mobilePath = '/api/admin/business-days/mobile';
+const snapshot = async () => (await request(app).get(S).expect(200)).body;
+const setMobile = (dayId, enabled) => request(app).patch(mobilePath).set(auth()).send({ dayId, enabled });
+
 before(async () => {
   await initialize(options);
   db = openDb(options);
   await seed(db, config);
   app = createApp(db, config);
   token = await login();
-  breads = (await request(app).get(S)).body.breads;
+  const initial = await snapshot();
+  breads = initial.breads;
+  assert.equal(initial.mobileEnabled, false);
+  await setMobile(initial.day.id, true).expect(200);
 });
 after(async () => {
   await db.close();
@@ -214,6 +221,9 @@ describe('시험 요구 테스트', () => {
     const prod = await produce(breads[0].id, 5);
     assert.equal(prod.status, 409);
 
+    await onsiteReserve([{ breadId: breads[0].id, quantity: 1 }]).expect(409);
+    await setMobile(beforeReport.day.id, true).expect(409);
+
     // 같은 날짜 재오픈 불가
     const reopen = await request(app).post('/api/admin/business-days/open').set(auth()).send({ bizDate: today });
     assert.equal(reopen.status, 409);
@@ -226,6 +236,9 @@ describe('시험 요구 테스트', () => {
 
     const snap = (await request(app).get(S)).body;
     assert.equal(snap.day.bizDate, tomorrow);
+    assert.equal(snap.mobileEnabled, false);
+    await setMobile(beforeReport.day.id, true).expect(409);
+    await setMobile(snap.day.id, true).expect(200);
     assert.ok(snap.breads.every((b) => b.remaining === 0), '빵 재고는 영업일마다 새로 시작');
 
     await produce(breads[0].id, 3);
@@ -310,4 +323,73 @@ test('중복 품목 합산, 동일 요청 동시 재전송, 현장 결제와 보
     assert.ok(bread.remaining >= 0);
   }
   assert.equal(report.totals.paidSales, 2 * b.price);
+});
+
+test('모바일 설정은 관리자만 변경 가능하고 불리언만 허용', async () => {
+  const { day } = await snapshot();
+  const body = { dayId: day.id, enabled: false };
+  await request(app).patch(mobilePath).send(body).expect(401);
+  await request(app).patch(mobilePath).set('Authorization', 'Bearer invalid').send(body).expect(401);
+  await setMobile(day.id, 'false').expect(400);
+  assert.equal((await snapshot()).mobileEnabled, true);
+});
+
+test('OFF는 모바일만 차단하고 현장 접수와 기존 대기표 조회·호출을 유지', async () => {
+  const item = { breadId: breads[0].id, quantity: 1 };
+  await produce(item.breadId, 6).expect(201);
+  const before = await snapshot();
+  const existing = (await mobileReserve([item]).expect(201)).body;
+  await setMobile(before.day.id, false).expect(200);
+  const off = await snapshot();
+  assert.equal(off.mobileEnabled, false);
+  const denied = await mobileReserve([item]).expect(409);
+  assert.equal(denied.body.error.code, 'MOBILE_DISABLED');
+  await request(app).post(S + '/reservations').send({
+    channel: 'ONSITE', customerName: '손님', phoneLast4: '1234', items: [item],
+  }).expect(409);
+  assert.deepEqual(await snapshot(), off);
+  const onsite = (await onsiteReserve([item]).expect(201)).body;
+  assert.equal(onsite.channel, 'ONSITE');
+  assert.equal(onsite.ticketNo, existing.ticketNo + 1);
+  const url = S + '/tickets/' + existing.ticketNo;
+  assert.equal((await request(app).get(url).expect(200)).body.status, 'WAITING');
+  await request(app).patch('/api/admin/tickets/' + existing.id + '/status').set(auth()).send({ status: 'CALLED' }).expect(200);
+  assert.equal((await request(app).get(url).expect(200)).body.status, 'CALLED');
+  await setMobile(before.day.id, true).expect(200);
+  const next = (await mobileReserve([item]).expect(201)).body;
+  assert.equal(next.ticketNo, onsite.ticketNo + 1);
+  assert.equal((await stockOf(item.breadId)).remaining, before.breads[0].remaining - 3);
+});
+
+test('마이그레이션 반복 및 재연결 후에도 ON/OFF·대기표·재고 보존', async () => {
+  const { day } = await snapshot();
+  for (const enabled of [false, true]) {
+    await setMobile(day.id, enabled).expect(200);
+    const before = (await request(app).get('/api/admin/dashboard').set(auth()).expect(200)).body;
+    await db.close();
+    const conn = await mysql.createConnection(options);
+    try { await migrateMobile(conn); } finally { await conn.end(); }
+    db = openDb(options);
+    app = createApp(db, config);
+    assert.equal((await snapshot()).mobileEnabled, enabled);
+    assert.deepEqual((await request(app).get('/api/admin/dashboard').set(auth()).expect(200)).body, before);
+  }
+});
+
+test('OFF 변경과 모바일 접수가 경합해도 지점 잠금 순서대로 처리', async () => {
+  const before = await snapshot();
+  const conn = await mysql.createConnection(options);
+  let pending;
+  try {
+    await conn.beginTransaction();
+    await conn.execute('SELECT id FROM stores WHERE id = ? FOR UPDATE', [before.store.id]);
+    await conn.execute('UPDATE mobile_reservations SET enabled = FALSE WHERE business_day_id = ?', [before.day.id]);
+    pending = mobileReserve([{ breadId: breads[0].id, quantity: 1 }]).then(r => r);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await conn.commit();
+  } finally { await conn.end(); }
+  const response = await pending;
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error.code, 'MOBILE_DISABLED');
+  assert.deepEqual(await snapshot(), { ...before, mobileEnabled: false });
 });

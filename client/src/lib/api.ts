@@ -84,6 +84,8 @@ export const api = {
   addProduction: (breadId: number, quantity: number) =>
     request<{ roundNo: number; breadName: string; quantity: number }>('POST', '/admin/productions', { breadId, quantity }, true),
   days: () => request<DayListItem[]>('GET', '/admin/business-days', undefined, true),
+  setMobile: (dayId: number, enabled: boolean) =>
+    request<{ dayId: number; enabled: boolean }>('PATCH', '/admin/business-days/mobile', { dayId, enabled }, true),
   openDay: (bizDate?: string) => request<DayListItem>('POST', '/admin/business-days/open', bizDate ? { bizDate } : {}, true),
   closeDay: () => request<DayListItem>('POST', '/admin/business-days/close', {}, true),
   report: (bizDate: string) => request<DailyReport>('GET', `/admin/reports/${bizDate}`, undefined, true),

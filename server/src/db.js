@@ -15,6 +15,12 @@ export function settings(env = process.env) {
   };
 }
 
+export async function migrateMobile(conn) {
+  const sql = fs.readFileSync(new URL('mobile-reservations.sql', import.meta.url), 'utf8');
+  await conn.query(sql);
+  await conn.query('SELECT business_day_id, enabled FROM mobile_reservations LIMIT 0');
+}
+
 export async function initialize(options) {
   const { database, ...connection } = options;
   const conn = await mysql.createConnection(connection);
@@ -24,6 +30,7 @@ export async function initialize(options) {
     await conn.query('USE ' + name);
     const sql = fs.readFileSync(new URL('schema.sql', import.meta.url), 'utf8');
     for (const stmt of sql.split(';')) if (stmt.trim()) await conn.query(stmt);
+    await migrateMobile(conn);
   } finally { await conn.end(); }
 }
 

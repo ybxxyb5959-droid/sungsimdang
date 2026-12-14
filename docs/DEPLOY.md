@@ -1,4 +1,14 @@
-# 기존 EC2를 Amazon RDS MySQL로 전환
+# BreadTurn 배포
+
+## RDS 사용 중인 EC2 업데이트
+
+```bash
+cd /home/ubuntu/breadturn && git pull --ff-only origin main && bash deploy/redeploy.sh
+```
+
+기존 RDS 계정은 설정 테이블을 생성할 CREATE 및 REFERENCES 권한과 읽기·쓰기 권한이 필요하다. db:migrate는 기존 업무 테이블과 계정, .env를 변경하지 않는다. 메뉴와 대기표가 그대로인지 확인하고 현장 우선 접수 종료 시 모바일 예약을 ON으로 전환한다. 아래 최초 전환 절차는 건너뛴다.
+
+# 최초 전환 전용 안내
 
 ## AWS 콘솔에서 먼저 준비
 

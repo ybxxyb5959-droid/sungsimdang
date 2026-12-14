@@ -14,7 +14,10 @@ export function createBakeryService(db) {
   const q = {
     storeByCode: db.prepare('SELECT * FROM stores WHERE code = ?'),
     storeById: db.prepare('SELECT * FROM stores WHERE id = ?'),
-    openDay: db.prepare("SELECT * FROM business_days WHERE store_id = ? AND status = 'OPEN' ORDER BY id DESC LIMIT 1"),
+    openDay: db.prepare(`
+      SELECT d.*, COALESCE(m.enabled, 0) AS mobile_enabled
+      FROM business_days d LEFT JOIN mobile_reservations m ON m.business_day_id = d.id
+      WHERE d.store_id = ? AND d.status = 'OPEN' ORDER BY d.id DESC LIMIT 1`),
     latestDay: db.prepare('SELECT * FROM business_days WHERE store_id = ? ORDER BY biz_date DESC, id DESC LIMIT 1'),
     dayByDate: db.prepare('SELECT * FROM business_days WHERE store_id = ? AND biz_date = ?'),
     days: db.prepare(`
@@ -123,6 +126,15 @@ export function createBakeryService(db) {
     return await db.prepare('SELECT * FROM business_days WHERE id = ?').get(insertId);
   });
 
+  // 예약과 같은 지점 잠금을 사용한다. 이전 영업일 화면의 지연 요청도 거부한다.
+  const setMobileReservations = db.write(async (storeId, dayId, enabled) => {
+    const day = await requireOpenDay(storeId);
+    if (day.id !== dayId) throw conflict('DAY_CHANGED', '영업일이 변경되었습니다. 다시 확인하세요.');
+    await db.prepare(`INSERT INTO mobile_reservations (business_day_id, enabled) VALUES (?, ?)
+      ON DUPLICATE KEY UPDATE enabled = ?`).run(day.id, enabled, enabled);
+    return { dayId, enabled };
+  });
+
   const closeBusinessDay = db.write(async (storeId) => {
     const day = await requireOpenDay(storeId);
     await w.closeDay.run(day.id);
@@ -154,6 +166,7 @@ export function createBakeryService(db) {
     const day = await currentDay(storeId);
     return {
       store: { id: store.id, code: store.code, name: store.name, address: store.address },
+      mobileEnabled: day?.mobile_enabled === 1,
       day: day ? { id: day.id, bizDate: day.biz_date, status: day.status, openedAt: day.opened_at, closedAt: day.closed_at } : null,
       breads: await getBreads(storeId, day),
       queue: await getQueueSummary(day),
@@ -178,6 +191,10 @@ export function createBakeryService(db) {
    */
   const createReservation = db.write(async (storeId, input) => {
     const day = await requireOpenDay(storeId);
+
+    if (input.channel === 'MOBILE' && day.mobile_enabled !== 1) {
+      throw conflict('MOBILE_DISABLED', '현재 현장 고객 우선 접수 중입니다. 모바일 예약은 우선 접수 종료 후 시작됩니다.');
+    }
 
     const key = input.requestKey;
     const fingerprint = key && createHash('sha256').update(JSON.stringify([storeId, day.id, input])).digest('hex');
@@ -335,7 +352,7 @@ export function createBakeryService(db) {
   }
 
   return {
-    getStore, currentDay, requireOpenDay, openBusinessDay, closeBusinessDay,
+    getStore, currentDay, requireOpenDay, openBusinessDay, closeBusinessDay, setMobileReservations,
     getStoreSnapshot, addProduction, listProductions, createReservation,
     listQueue, updateTicketStatus, getTicketStatus, listBusinessDays, getDailyReport,
   };

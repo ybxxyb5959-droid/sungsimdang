@@ -106,6 +106,11 @@ export function createApp(db, config) {
     res.json(await svc.listBusinessDays(req.admin.storeId));
   });
 
+  admin.patch('/business-days/mobile', async (req, res) => {
+    const { dayId, enabled } = parse(schemas.mobile, req.body);
+    res.json(await svc.setMobileReservations(req.admin.storeId, dayId, enabled));
+  });
+
   admin.post('/business-days/open', async (req, res) => {
     const { bizDate } = parse(schemas.openDay, req.body);
     res.status(201).json(await svc.openBusinessDay(req.admin.storeId, bizDate));
