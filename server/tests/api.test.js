@@ -241,3 +241,70 @@ describe('시험 요구 테스트', () => {
     assert.equal(days.length, 2);
   });
 });
+
+test('KST 자정 경계 및 존재하지 않는 날짜 거부', async () => {
+  const { todaySeoul } = await import('../src/time.js');
+  assert.equal(todaySeoul(new Date('2026-12-31T14:59:59Z')), '2026-12-31');
+  assert.equal(todaySeoul(new Date('2026-12-31T15:00:00Z')), '2027-01-01');
+  await request(app).post('/api/admin/business-days/open').set(auth()).send({ bizDate: '2027-02-30' }).expect(400);
+});
+
+test('모든 운영 경로는 인증 필수, 잘못된 토큰으로 현장 접수 불가', async () => {
+  for (const [method, route] of [
+    ['get', 'me'], ['get', 'dashboard'], ['patch', 'tickets/1/status'], ['get', 'productions'],
+    ['post', 'productions'], ['get', 'business-days'], ['post', 'business-days/open'],
+    ['post', 'business-days/close'], ['get', 'reports/2026-01-01'],
+  ]) {
+    await request(app)[method]('/api/admin/' + route).expect(401);
+    await request(app)[method]('/api/admin/' + route).set('Authorization', 'Bearer invalid').expect(401);
+  }
+  await request(app).post(S + '/reservations').set('Authorization', 'Bearer invalid').expect(401);
+});
+
+test('SQL 특수문자를 포함한 사용자명과 지점 코드는 값으로만 처리', async () => {
+  const value = "admin' OR 1=1 --";
+  await request(app).post('/api/admin/login').send({ username: value, password: config.adminPassword }).expect(401);
+  await request(app).get('/api/stores/' + encodeURIComponent(value)).expect(404);
+});
+
+test('잘못된 수량은 재고 변동 없이 거절', async () => {
+  const breadId = breads[0].id;
+  const before = await stockOf(breadId);
+  for (const quantity of [-1, 0, 1.5, true, '1', null]) {
+    await mobileReserve([{ breadId, quantity }]).expect(400);
+    await produce(breadId, quantity).expect(400);
+  }
+  assert.deepEqual(await stockOf(breadId), before);
+});
+
+test('중복 품목 합산, 동일 요청 동시 재전송, 현장 결제와 보고서 일치', async () => {
+  const b = breads[0];
+  await produce(b.id, 5).expect(201);
+  const before = await stockOf(b.id);
+  const item = { breadId: b.id, quantity: 1 };
+  const body = { requestKey: 'a'.repeat(32), items: [item, item], customerName: '손님', phoneLast4: '1234', channel: 'ONSITE' };
+  const send = () => request(app).post(S + '/reservations').send(body).expect(201);
+  const [a, retry] = await Promise.all([send(), send()]);
+  assert.equal(a.body.id, retry.body.id);
+  assert.equal(a.body.channel, 'MOBILE');
+  assert.equal(a.body.items.length, 1);
+  assert.equal(a.body.totalAmount, b.price * 2);
+  assert.equal(a.body.paymentStatus, 'PAY_ON_SITE');
+  await request(app).post(S + '/reservations').send({ ...body, items: [item] }).expect(409);
+  for (const status of ['CALLED', 'COMPLETED']) {
+    await request(app).patch('/api/admin/tickets/' + a.body.id + '/status').set(auth()).send({ status }).expect(200);
+    const view = (await request(app).get(S + '/tickets/' + a.body.ticketNo)).body;
+    assert.equal(view.status, status);
+    assert.equal(view.queue.currentCalledNo, status === 'CALLED' ? a.body.ticketNo : null);
+  }
+  assert.equal((await stockOf(b.id)).remaining, before.remaining - 2);
+  const report = (await request(app).get('/api/admin/reports/' + a.body.bizDate).set(auth())).body;
+  for (const bread of report.breads) {
+    const count = report.tickets.flatMap(t => t.items).filter(i => i.breadId === bread.breadId)
+      .reduce((n, i) => n + i.quantity, 0);
+    assert.equal(bread.reserved, count);
+    assert.equal(bread.remaining, bread.produced - count);
+    assert.ok(bread.remaining >= 0);
+  }
+  assert.equal(report.totals.paidSales, 2 * b.price);
+});

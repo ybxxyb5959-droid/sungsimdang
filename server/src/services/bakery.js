@@ -4,6 +4,7 @@
  * - 라우터(HTTP)와 분리해 두어 테스트/재사용이 쉽다.
  */
 import { badRequest, conflict, notFound } from '../errors.js';
+import { createHash } from 'node:crypto';
 import { todaySeoul } from '../time.js';
 
 export const TICKET_FLOW = { WAITING: 'CALLED', CALLED: 'COMPLETED' };
@@ -37,7 +38,7 @@ export function createBakeryService(db) {
         COUNT(*) AS total
       FROM tickets WHERE business_day_id = ?`),
     currentCalled: db.prepare(`
-      SELECT ticket_no FROM tickets WHERE business_day_id = ? AND called_at IS NOT NULL
+      SELECT ticket_no FROM tickets WHERE business_day_id = ? AND status = 'CALLED'
       ORDER BY called_at DESC, ticket_no DESC LIMIT 1`),
     tickets: db.prepare('SELECT * FROM tickets WHERE business_day_id = ? ORDER BY ticket_no'),
     ticketByNo: db.prepare('SELECT * FROM tickets WHERE business_day_id = ? AND ticket_no = ?'),
@@ -178,6 +179,17 @@ export function createBakeryService(db) {
   const createReservationTx = db.transaction((storeId, input) => {
     const day = requireOpenDay(storeId);
 
+    const key = input.requestKey;
+    const fingerprint = key && createHash('sha256').update(JSON.stringify([storeId, day.id, input])).digest('hex');
+    if (key) {
+      const prev = db.prepare('SELECT * FROM reservation_requests WHERE request_key = ?').get(key);
+      if (prev) {
+        if (prev.fingerprint !== fingerprint) throw conflict('REQUEST_CONFLICT', '이전에 사용한 요청 번호입니다.');
+        const t = q.ticketById.get(prev.ticket_id, storeId);
+        return { ...getTicketStatus(storeId, t.ticket_no), id: t.id, customerName: t.customer_name };
+      }
+    }
+
     // 같은 빵이 여러 번 들어오면 합산
     const merged = new Map();
     for (const it of input.items) merged.set(it.breadId, (merged.get(it.breadId) || 0) + it.quantity);
@@ -210,6 +222,8 @@ export function createBakeryService(db) {
     );
     for (const l of lines) w.insertItem.run(ticketId, l.breadId, l.quantity, l.unitPrice);
 
+    if (key) db.prepare('INSERT INTO reservation_requests (request_key, fingerprint, ticket_id) VALUES (?, ?, ?)')
+      .run(key, fingerprint, ticketId);
     const ahead = q.waitingAhead.get(day.id, ticketNo).n;
     return {
       id: Number(ticketId), ticketNo, channel: input.channel, status: 'WAITING',

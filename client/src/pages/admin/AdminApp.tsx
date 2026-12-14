@@ -101,7 +101,7 @@ function AdminShell({ onLogout }: { onLogout: () => void }) {
         {d && tab === 'queue' && <QueueTab dash={d} refresh={dash.refresh} />}
         {d && tab === 'onsite' && <OnsiteTab dash={d} refresh={dash.refresh} />}
         {d && tab === 'inventory' && <InventoryTab dash={d} refresh={dash.refresh} />}
-        {tab === 'report' && <ReportTab currentDate={d?.day?.bizDate} />}
+        {tab === 'report' && <ReportTab key={d?.day?.id + "-" + d?.day?.status} currentDate={d?.day?.bizDate} />}
       </main>
     </div>
   )

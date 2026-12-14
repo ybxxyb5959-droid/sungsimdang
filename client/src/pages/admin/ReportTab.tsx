@@ -22,11 +22,14 @@ export default function ReportTab({ currentDate }: { currentDate?: string }) {
 
   useEffect(() => {
     if (!date) return
+    let active = true
+    setReport(null)
     setLoading(true)
     setErr(null)
-    api.report(date).then(setReport)
-      .catch((e) => setErr(e instanceof ApiError ? e.message : '내역 조회 실패'))
-      .finally(() => setLoading(false))
+    api.report(date).then(r => { if (active) setReport(r) })
+      .catch((e) => { if (active) setErr(e instanceof ApiError ? e.message : "내역 조회 실패") })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [date, tick])
 
   const t = report?.totals

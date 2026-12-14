@@ -5,3 +5,8 @@ dist/
 *.db-shm
 .env
 *.log
+
+*.pem
+*.sqlite*
+.env.*
+!.env.example

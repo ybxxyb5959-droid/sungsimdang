@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
-# 코드 수정 후 재배포 (DB는 그대로 유지)
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$APP_DIR" && git pull
-cd server && npm ci --omit=dev
-cd ../client && npm ci && npm run build && sudo rm -rf /var/www/breadturn/* && sudo cp -r dist/* /var/www/breadturn/
-cd .. && pm2 reload breadturn-api
-curl -sf http://127.0.0.1/api/health && echo " 재배포 OK"
+cd "$APP_DIR"
+git pull --ff-only
+export npm_config_jobs=1 GOMAXPROCS=2 RAYON_NUM_THREADS=2
+cd client
+npm ci
+npm run build
+cd ../server
+npm ci --omit=dev
+npm run db:init
+cd ..
+sudo cp -r client/dist/* /var/www/breadturn/
+pm2 startOrReload ecosystem.config.cjs
+pm2 save
+curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1/api/health
+echo " 재배포 OK"

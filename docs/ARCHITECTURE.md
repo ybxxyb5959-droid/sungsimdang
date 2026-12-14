@@ -6,13 +6,13 @@
 
 ```mermaid
 flowchart LR
-    C["손님 휴대폰<br/>/customer"] -->|"HTTP :80"| EIP
-    S["직원·운영자 PC<br/>/admin"] -->|"HTTP :80"| EIP
-    subgraph AWS["AWS 서울 리전 ap-northeast-2"]
+    C["손님 휴대폰<br/>/customer"] -->|"Internet · HTTP :80"| PUBLIC
+    S["직원·운영자 PC<br/>/admin"] -->|"Internet · HTTP :80"| PUBLIC
+    subgraph AWS["AWS 시드니 리전 ap-southeast-2"]
       subgraph VPC["VPC · Public Subnet"]
-        EIP(("Elastic IP"))
-        subgraph SG["Security Group: 80 전체 · 22 내 IP"]
-          subgraph EC2["EC2 Ubuntu 24.04 (t3.small)"]
+        PUBLIC(("Public IPv4"))
+        subgraph SG["Security Group: 80 전체 · 22 내 IP 권장"]
+          subgraph EC2["EC2 Ubuntu 26.04.1 (t3.small)"]
             NG["Nginx :80<br/>정적 파일 + /api 프록시"]
             FE["React 빌드<br/>/var/www/breadturn"]
             PM2["PM2"] --> API["Node.js Express<br/>127.0.0.1:4000"]
@@ -21,13 +21,11 @@ flowchart LR
             API --> DRV["better-sqlite3<br/>WAL · BEGIN IMMEDIATE"]
           end
         end
-        EIP --> NG
-        EBS[("EBS gp3 → /data<br/>breadturn.db")]
+        PUBLIC --> NG
+        EBS[("루트 EBS → /data/breadturn<br/>breadturn.db")]
       end
-      SNAP[("EBS Snapshot<br/>일 1회 백업")]
     end
     DRV --> EBS
-    EBS -.-> SNAP
 ```
 
 ## 2. 요청 흐름: 예약 1건
@@ -51,7 +49,7 @@ sequenceDiagram
       end
     end
     A->>D: UPDATE business_days SET last_ticket_no+1 RETURNING
-    A->>D: INSERT tickets, reservation_items
+    A->>D: INSERT tickets, reservation_items, reservation_requests (키 제공 시)
     A->>D: COMMIT
     A-->>U: 201 {ticketNo, waitingAhead, totalAmount}
     loop 3초마다
@@ -74,19 +72,70 @@ erDiagram
     tickets ||--|{ reservation_items : "예약 빵"
     breads ||--o{ reservation_items : ""
 
-    stores { int id PK; text code UK; text name }
-    breads { int id PK; int store_id FK; text name; int price; int max_per_order }
-    business_days { int id PK; int store_id FK; text biz_date; text status "OPEN|CLOSED"; int last_ticket_no }
-    inventory { int business_day_id PK; int bread_id PK; int produced_qty; int reserved_qty }
-    production_batches { int id PK; int bread_id FK; int round_no; int quantity }
-    tickets { int id PK; int business_day_id FK; int ticket_no "UNIQUE(day,no)"; text channel "MOBILE|ONSITE"; text status "WAITING|CALLED|COMPLETED"; int total_amount; text payment_status }
-    reservation_items { int id PK; int ticket_id FK; int bread_id FK; int quantity; int unit_price }
-    admins { int id PK; int store_id FK; text username; text password_hash }
+    tickets ||--o| reservation_requests : "중복 방지"
+    reservation_requests {
+        text request_key PK
+        text fingerprint
+        int ticket_id FK
+    }
+    stores {
+        int id PK
+        text code UK
+        text name
+    }
+    breads {
+        int id PK
+        int store_id FK
+        text name
+        int price
+        int max_per_order
+    }
+    business_days {
+        int id PK
+        int store_id FK
+        text biz_date
+        text status "OPEN|CLOSED"
+        int last_ticket_no
+    }
+    inventory {
+        int business_day_id PK
+        int bread_id PK
+        int produced_qty
+        int reserved_qty
+    }
+    production_batches {
+        int id PK
+        int bread_id FK
+        int round_no
+        int quantity
+    }
+    tickets {
+        int id PK
+        int business_day_id FK
+        int ticket_no "UNIQUE(day,no)"
+        text channel "MOBILE|ONSITE"
+        text status "WAITING|CALLED|COMPLETED"
+        int total_amount
+        text payment_status
+    }
+    reservation_items {
+        int id PK
+        int ticket_id FK
+        int bread_id FK
+        int quantity
+        int unit_price
+    }
+    admins {
+        int id PK
+        int store_id FK
+        text username
+        text password_hash
+    }
 ```
 
 | 테이블 | 역할 | 핵심 제약 |
 |---|---|---|
-| stores | 지점 | `code` UNIQUE, 모든 테이블이 `store_id` 참조 → 다지점 확장 |
+| stores | 지점 | `code` UNIQUE, 지점별 주요 테이블이 `store_id` 참조 → 다지점 확장 |
 | breads | 지점별 메뉴 | 가격, 1인 최대 수량 |
 | business_days | 영업일 + 대기번호 카운터 | `UNIQUE(store_id, biz_date)`, OPEN/CLOSED |
 | inventory | 영업일×빵 재고 | `CHECK(reserved_qty <= produced_qty)` — 초과예약 최후 방어선 |

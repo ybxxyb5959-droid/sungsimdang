@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Ticket as TicketIcon, UserPlus } from 'lucide-react'
 import { api, ApiError } from '../../lib/api'
 import { won } from '../../lib/format'
@@ -15,7 +15,11 @@ export default function OnsiteTab({ dash, refresh }: { dash: Dashboard; refresh:
   const toast = useToast()
   const open = dash.day?.status === 'OPEN'
 
-  const items = dash.breads.filter((b) => (cart[b.id] ?? 0) > 0).map((b) => ({ b, qty: Math.min(cart[b.id], b.remaining) }))
+  useEffect(() => {
+    setCart(cart => Object.fromEntries(dash.breads.map(b => [b.id, Math.min(cart[b.id] ?? 0, b.remaining)])))
+  }, [dash.breads])
+
+  const items = dash.breads.filter((b) => !b.soldOut && (cart[b.id] ?? 0) > 0).map((b) => ({ b, qty: Math.min(cart[b.id], b.remaining) }))
   const total = items.reduce((a, i) => a + i.b.price * i.qty, 0)
   const phoneOk = phone === '' || /^\d{4}$/.test(phone)
 

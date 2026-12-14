@@ -15,7 +15,7 @@
 ## 기술 스택
 - Frontend: React 19, Vite, TypeScript, Tailwind CSS v4, Lucide 아이콘, React Router
 - Backend: Node.js 22, Express 5, better-sqlite3(SQLite), zod(입력 검증), JWT + bcrypt(관리자 인증)
-- Infra: AWS EC2(Ubuntu) + Nginx + PM2, SQLite 파일은 EBS 볼륨(`/data`)에 저장
+- Infra: AWS 시드니(ap-southeast-2) EC2(t3.small, Ubuntu 26.04.1) + Nginx + PM2, SQLite 파일은 루트 EBS(`/data/breadturn`)에 저장
 
 ## 필수 기능 매핑
 
@@ -47,12 +47,13 @@ docs/                   구성도, 배포 가이드, 발표 자료
 ```
 
 ## 로컬 실행
+Node.js 22.13 이상 22.x 사용. 데모 수량은 최초 영업일 생성 시에만 등록된다.
 ```bash
-cd server && npm install && npm run db:reset   # 기본 데이터 + 1회차 데모 생산량
+cd server && npm ci && npm run db:init -- --demo   # 기본 데이터 + 1회차 데모 생산량
 npm run dev                                    # API :4000
 ```
 ```bash
-cd client && npm install && npm run dev        # http://localhost:5173/customer , /admin
+cd client && npm ci && npm run dev        # http://localhost:5173/customer , /admin
 ```
 기본 관리자: `admin` / `breadturn1234` (운영에서는 `.env`의 `ADMIN_PASSWORD`로 변경)
 
@@ -63,12 +64,14 @@ cd server && npm test
 | 테스트 | 검증 내용 |
 |---|---|
 | 1) 마지막 재고 1개 동시 2건 | 1건만 201, 1건 409 SOLD_OUT, 잔여 0 |
-| 1-b) DB 연결 2개 | 다중 프로세스 상황에서도 초과 예약 없음 |
+| 1-b) DB 연결 2개 | 두 연결에서 순차 요청 시 초과 예약 없음 |
 | 2) 대기번호 중복 방지 | 모바일·현장 10건 동시 → 1~10 빈틈·중복 없음 |
 | 3) 전체 롤백 | 빵 2종 중 1종 부족 → 다른 빵 재고·대기번호 모두 원복 |
 | 4) 상태 변경 | 대기→호출→수령완료, 건너뛰기/역행 409, 앞 대기 인원 감소 |
 | 5) 재시작 후 유지 | DB 재연결 후 대기·재고 동일 |
 | 6) 영업일 변경 | 마감 후 예약·생산 차단, 새 영업일 번호 1번부터, 이전 내역 그대로 |
+
+동일한 예약을 재시도할 때 같은 requestKey(소문자 16진수 32자리)를 보내면 재고를 다시 차감하지 않는다. 다른 주문에는 새 키를 쓴다.
 
 ## API 요약
 | Method | Path | 인증 | 설명 |

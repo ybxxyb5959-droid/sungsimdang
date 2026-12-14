@@ -24,24 +24,24 @@
     <text x="60" y="388" font-size="12" fill="#6b4423">현장접수·대기열·생산·마감</text>
 
     <text x="60" y="440" font-size="12" fill="#6b4423">두 화면 모두 3초 간격 Polling</text>
-    <text x="60" y="458" font-size="12" fill="#6b4423">HTTP :80 → Elastic IP</text>
+    <text x="60" y="458" font-size="12" fill="#6b4423">Internet → Public IPv4</text>
   </g>
 
   <!-- AWS cloud -->
   <rect x="300" y="100" width="860" height="540" rx="18" fill="none" stroke="#b9824a" stroke-width="2" stroke-dasharray="8 6"/>
-  <text x="322" y="128" font-size="15" font-weight="800" fill="#b9824a">AWS Cloud · 서울 리전 (ap-northeast-2)</text>
+  <text x="322" y="128" font-size="15" font-weight="800" fill="#b9824a">AWS Cloud · 시드니 리전 (ap-southeast-2)</text>
 
   <rect x="330" y="145" width="800" height="470" rx="14" fill="#f3e9d7" stroke="#6b4423" stroke-width="1.5"/>
-  <text x="350" y="172" font-size="14" font-weight="700" fill="#6b4423">VPC (default) · Public Subnet (ap-northeast-2a)</text>
+  <text x="350" y="172" font-size="14" font-weight="700" fill="#6b4423">VPC · Public Subnet</text>
 
   <!-- Security group -->
   <rect x="360" y="190" width="560" height="400" rx="12" fill="none" stroke="#7a1f2b" stroke-width="2" stroke-dasharray="5 4"/>
-  <text x="378" y="214" font-size="13" font-weight="700" fill="#7a1f2b">Security Group: Inbound 80(HTTP) 0.0.0.0/0 · 22(SSH) 내 IP만 · 4000 외부 차단</text>
+  <text x="378" y="214" font-size="13" font-weight="700" fill="#7a1f2b">Security Group: Inbound 80(HTTP) 0.0.0.0/0 · 22(SSH) 내 IP 권장 · 4000 외부 차단</text>
 
   <!-- EC2 -->
   <rect x="385" y="230" width="510" height="340" rx="12" fill="#fff" stroke="#3e2a1c" stroke-width="2"/>
   <rect x="385" y="230" width="510" height="34" rx="12" fill="#3e2a1c"/><rect x="385" y="250" width="510" height="14" fill="#3e2a1c"/>
-  <text x="402" y="253" font-size="15" font-weight="800" fill="#fbf6ec">Amazon EC2 · Ubuntu 24.04 · t3.small (Elastic IP)</text>
+  <text x="402" y="253" font-size="15" font-weight="800" fill="#fbf6ec">Amazon EC2 · Ubuntu 26.04.1 · t3.small</text>
 
   <rect x="410" y="284" width="210" height="120" rx="10" fill="#fbf6ec" stroke="#b9824a" stroke-width="2"/>
   <text x="426" y="310" font-size="16" font-weight="800" fill="#3e2a1c">Nginx :80</text>
@@ -78,14 +78,11 @@
     <ellipse cx="1032" cy="330" rx="40" ry="11" fill="#4f6b3a" opacity=".2" stroke="#4f6b3a" stroke-width="2"/>
     <path d="M992 330v40c0 6 18 11 40 11s40-5 40-11v-40" fill="none" stroke="#4f6b3a" stroke-width="2"/>
     <text x="970" y="408" font-size="15" font-weight="800" fill="#3e2a1c">Amazon EBS</text>
-    <text x="970" y="426" font-size="12" fill="#6b4423">gp3 볼륨 → /data</text>
+    <text x="970" y="426" font-size="12" fill="#6b4423">루트 → /data/breadturn</text>
     <text x="970" y="444" font-size="12" fill="#6b4423">breadturn.db (SQLite)</text>
     <text x="970" y="460" font-size="11.5" fill="#4f6b3a">재시작·재부팅에도 유지</text>
   </g>
-  <rect x="955" y="500" width="155" height="70" rx="12" fill="#fff" stroke="#4f6b3a" stroke-width="1.5" stroke-dasharray="4 3"/>
-  <text x="970" y="526" font-size="13" font-weight="800" fill="#3e2a1c">EBS Snapshot</text>
-  <text x="970" y="545" font-size="12" fill="#6b4423">일 1회 백업 (DLM)</text>
-  <text x="970" y="561" font-size="12" fill="#6b4423">장애 시 복원</text>
+
 
   <!-- arrows -->
   <path d="M240 185 C290 185 300 330 405 330" fill="none" stroke="#3e2a1c" stroke-width="2.2" marker-end="url(#arr)"/>
@@ -97,11 +94,5 @@
   <path d="M765 444 L765 466" stroke="#6b4423" stroke-width="2" marker-end="url(#arr)"/>
   <path d="M870 510 C920 510 920 400 950 400" fill="none" stroke="#4f6b3a" stroke-width="2.5" marker-end="url(#arr)"/>
   <text x="905" y="530" font-size="11" font-weight="700" fill="#4f6b3a">파일 I/O</text>
-  <path d="M1032 470 L1032 496" stroke="#4f6b3a" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arr)"/>
 
-  <text x="40" y="560" font-size="13" font-weight="800" fill="#7a1f2b">확장 시 (다지점)</text>
-  <text x="40" y="580" font-size="12" fill="#6b4423">store_id 로 데이터 분리 완료</text>
-  <text x="40" y="598" font-size="12" fill="#6b4423">→ RDS(MySQL/PostgreSQL)</text>
-  <text x="40" y="616" font-size="12" fill="#6b4423">→ ALB + Auto Scaling</text>
-  <text x="40" y="634" font-size="12" fill="#6b4423">→ S3 + CloudFront(정적)</text>
 </svg>

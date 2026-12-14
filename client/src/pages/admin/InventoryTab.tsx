@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Flame, History } from 'lucide-react'
 import { api, ApiError } from '../../lib/api'
+import { usePolling } from '../../lib/usePolling'
 import { timeKST, won } from '../../lib/format'
 import { Button, useToast } from '../../components/ui'
-import type { Bread, Dashboard, Production } from '../../lib/types'
+import type { Bread, Dashboard } from '../../lib/types'
 
 export default function InventoryTab({ dash, refresh }: { dash: Dashboard; refresh: () => void }) {
-  const [history, setHistory] = useState<Production[]>([])
+  const { data, error, refresh: loadHistory } = usePolling(api.productions)
+  const history = data ?? []
   const open = dash.day?.status === 'OPEN'
-
-  const loadHistory = useCallback(() => {
-    api.productions().then(setHistory).catch(() => {})
-  }, [])
-  useEffect(() => { loadHistory() }, [loadHistory, dash.day?.id])
 
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
@@ -24,7 +21,8 @@ export default function InventoryTab({ dash, refresh }: { dash: Dashboard; refre
       </div>
       <aside className="rounded-2xl bg-white p-4 ring-1 ring-sand/60">
         <h3 className="mb-2 flex items-center gap-1.5 font-bold"><History className="h-4 w-4" />오늘 생산 이력</h3>
-        {history.length === 0 && <p className="py-6 text-center text-sm text-brown/60">등록된 생산 회차가 없습니다.</p>}
+        {error && <p role="alert">{error}</p>}
+        {data && history.length === 0 && <p className="py-6 text-center text-sm text-brown/60">등록된 생산 회차가 없습니다.</p>}
         <ul className="divide-y divide-sand text-sm">
           {history.map((p) => (
             <li key={p.id} className="tabular flex items-center justify-between py-2">

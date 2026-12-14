@@ -34,6 +34,7 @@ export function createApp(db, config) {
   api.post('/stores/:code/reservations', (req, res) => {
     const store = svc.getStore(req.params.code);
     const admin = readAdmin(req, config.jwtSecret);
+    if (req.get("authorization") && !admin) throw new AppError(401, "UNAUTHORIZED", "다시 로그인하세요.");
     if (admin && admin.storeId !== store.id) throw new AppError(403, 'FORBIDDEN', '다른 지점 접수 권한이 없습니다.');
     const body = parse(schemas.reservation, req.body);
     const channel = admin ? 'ONSITE' : 'MOBILE';
@@ -42,6 +43,7 @@ export function createApp(db, config) {
     }
     const ticket = svc.createReservation(store.id, {
       channel,
+      requestKey: body.requestKey,
       customerName: body.customerName || '현장손님',
       phoneLast4: body.phoneLast4 || '0000',
       partySize: body.partySize,

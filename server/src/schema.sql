@@ -100,3 +100,10 @@ CREATE TABLE IF NOT EXISTS reservation_items (
   unit_price INTEGER NOT NULL CHECK (unit_price >= 0),
   UNIQUE (ticket_id, bread_id)
 );
+
+-- 동일 접수 요청의 재전송은 기존 대기표로 연결
+CREATE TABLE IF NOT EXISTS reservation_requests (
+  request_key TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id)
+);

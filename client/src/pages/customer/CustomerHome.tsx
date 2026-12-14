@@ -17,6 +17,7 @@ export default function CustomerHome() {
   // 폴링으로 남은 수량이 줄어들면 장바구니 수량도 자동 보정
   useEffect(() => {
     if (!data) return
+    if (data.day?.status !== 'OPEN' || data.breads.every(b => !b.remaining || !cart[b.id])) setSheetOpen(false)
     setCart((c) => {
       let changed = false
       const next = { ...c }
@@ -26,7 +27,7 @@ export default function CustomerHome() {
       }
       return changed ? next : c
     })
-  }, [data])
+  }, [data, cart])
 
   const selected = useMemo(
     () => (data?.breads ?? []).filter((b) => (cart[b.id] ?? 0) > 0).map((b) => ({ bread: b, qty: cart[b.id] })),
@@ -73,7 +74,7 @@ export default function CustomerHome() {
             </section>
 
             {myTicket && (
-              <Link to={`/customer/ticket/${myTicket.no}`} className="flex items-center justify-between rounded-2xl border-2 border-burgundy/30 bg-white px-4 py-3">
+              <Link to={`/customer/ticket/${myTicket.no}?day=${myTicket.bizDate}`} className="flex items-center justify-between rounded-2xl border-2 border-burgundy/30 bg-white px-4 py-3">
                 <span className="text-sm">내 대기번호 <b className="tabular text-lg text-burgundy">{myTicket.no}번</b></span>
                 <span className="flex items-center text-sm font-semibold text-burgundy">상태 보기<ChevronRight className="h-4 w-4" /></span>
               </Link>
@@ -114,7 +115,7 @@ export default function CustomerHome() {
         </div>
       )}
 
-      {sheetOpen && data && (
+      {sheetOpen && data && isOpen && totalQty > 0 && (
         <ReserveSheet
           items={selected}
           total={totalAmount}
@@ -179,7 +180,7 @@ function ReserveSheet({ items, total, waiting, onClose, onFailed }: {
       })
       saveMyTicket(r.ticketNo, r.bizDate)
       toast('success', `예약 완료! 대기번호 ${r.ticketNo}번`)
-      navigate(`/customer/ticket/${r.ticketNo}?new=1`)
+      navigate(`/customer/ticket/${r.ticketNo}?new=1&day=${r.bizDate}`)
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : '예약에 실패했습니다.'
       setErr(msg)

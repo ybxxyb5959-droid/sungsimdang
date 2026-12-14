@@ -17,8 +17,8 @@ export default function LookupPage() {
     setLoading(true)
     setErr(null)
     try {
-      await api.ticket(n) // 존재 확인
-      navigate(`/customer/ticket/${n}`)
+      const ticket = await api.ticket(n) // 존재 확인
+      navigate(`/customer/ticket/${n}?day=${ticket.bizDate}`)
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : '조회에 실패했습니다.')
     } finally {

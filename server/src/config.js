@@ -15,7 +15,10 @@ export const config = {
   timeZone: 'Asia/Seoul',
 };
 
-if (process.env.NODE_ENV === 'production' && config.jwtSecret === 'dev-only-secret-change-me') {
-  console.error('[config] JWT_SECRET 를 .env 에 반드시 설정하세요.');
-  process.exit(1);
+if (process.env.NODE_ENV === 'production') {
+  if (config.jwtSecret.length < 32 || config.jwtSecret.startsWith('change-me') ||
+      !process.env.ADMIN_PASSWORD || config.adminPassword === 'breadturn1234' ||
+      config.adminPassword.length < 12 || Buffer.byteLength(config.adminPassword) > 72) {
+    throw new Error('운영 JWT_SECRET(32자 이상)과 관리자 비밀번호(12자 이상, 72바이트 이하)를 설정하세요.');
+  }
 }

@@ -50,10 +50,26 @@ export type ReservationInput = {
   items: { breadId: number; quantity: number }[]
 }
 
+// 응답 유실 시 같은 입력의 재시도에 기존 키 사용. HTTP에서도 getRandomValues 사용 가능.
+function reservationSender(onsite: boolean) {
+  let last = ''
+  let requestKey = ''
+  return async (input: ReservationInput) => {
+    const payload = JSON.stringify(input)
+    if (last !== payload) {
+      requestKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+      last = payload
+    }
+    const result = await request<ReservationResult>('POST', `/stores/${STORE_CODE}/reservations`, { ...input, requestKey }, onsite)
+    last = ''
+    return result
+  }
+}
+
 export const api = {
   // 손님
   snapshot: () => request<StoreSnapshot>('GET', `/stores/${STORE_CODE}`),
-  reserve: (input: ReservationInput) => request<ReservationResult>('POST', `/stores/${STORE_CODE}/reservations`, input),
+  reserve: reservationSender(false),
   ticket: (no: number) => request<TicketStatusView>('GET', `/stores/${STORE_CODE}/tickets/${no}`),
 
   // 관리자
@@ -62,7 +78,7 @@ export const api = {
   me: () => request<{ username: string; store: { id: number; code: string; name: string } }>('GET', '/admin/me', undefined, true),
   dashboard: () => request<Dashboard>('GET', '/admin/dashboard', undefined, true),
   // 현장 접수 — 손님과 같은 예약 API, 관리자 토큰으로 ONSITE 처리
-  reserveOnsite: (input: ReservationInput) => request<ReservationResult>('POST', `/stores/${STORE_CODE}/reservations`, input, true),
+  reserveOnsite: reservationSender(true),
   setStatus: (id: number, status: 'CALLED' | 'COMPLETED') => request<Ticket>('PATCH', `/admin/tickets/${id}/status`, { status }, true),
   productions: () => request<Production[]>('GET', '/admin/productions', undefined, true),
   addProduction: (breadId: number, quantity: number) =>

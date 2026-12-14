@@ -16,7 +16,11 @@ export default function TicketPage() {
   const { no } = useParams()
   const [sp] = useSearchParams()
   const ticketNo = Number(no)
-  const { data: t, error, updatedAt, refresh } = usePolling(() => api.ticket(ticketNo), 3000, Number.isInteger(ticketNo) && ticketNo > 0)
+  const { data: snapshot, error: fetchError, updatedAt, refresh } = usePolling(() => api.ticket(ticketNo), 3000, Number.isInteger(ticketNo) && ticketNo > 0)
+  const mismatch = snapshot && sp.has('day') && sp.get('day') !== snapshot.bizDate
+  const t = mismatch ? null : snapshot
+  const error = mismatch ? '영업일이 변경되었습니다. 대기번호를 다시 확인하세요.' : fetchError
+  const closed = t?.dayStatus === 'CLOSED'
   const stepIdx = t ? STEPS.findIndex((s) => s.key === t.status) : 0
 
   return (
@@ -31,7 +35,8 @@ export default function TicketPage() {
 
       {t && (
         <div className="space-y-4">
-          {sp.get('new') && t.status === 'WAITING' && (
+          {closed && <p>마감된 영업일의 최종 상태입니다.</p>}
+          {!closed && sp.get('new') && t.status === 'WAITING' && (
             <p className="rounded-xl bg-leaf/10 px-4 py-2.5 text-center text-sm font-semibold text-leaf">예약이 완료되었습니다. 이 화면을 저장해 두세요.</p>
           )}
 
@@ -45,7 +50,7 @@ export default function TicketPage() {
                   <Users className="h-5 w-5 text-burgundy" />내 앞 대기 <span className="tabular text-3xl font-black text-burgundy">{t.waitingAhead}</span>명
                 </p>
               )}
-              {t.status === 'CALLED' && (
+              {!closed && t.status === 'CALLED' && (
                 <p className="flex items-center justify-center gap-2 text-xl font-extrabold"><BellRing className="h-6 w-6 animate-bounce" />차례입니다! 픽업 카운터로 와주세요</p>
               )}
               {t.status === 'COMPLETED' && (
