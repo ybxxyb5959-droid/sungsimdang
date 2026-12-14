@@ -23,7 +23,10 @@ export const schemas = {
     quantity: z.number().int().min(1, '생산수량은 1 이상').max(1000, '생산수량은 1000 이하'),
   }),
   ticketStatus: z.object({ status: z.enum(['CALLED', 'COMPLETED']) }),
-  cancellation: z.object({ bizDate: z.iso.date(), requestKey: z.string().regex(/^[a-f0-9]{32}$/) }),
+  cancellation: z.union([
+    z.object({ bizDate: z.iso.date(), requestKey: z.string().regex(/^[a-f0-9]{32}$/) }),
+    z.object({ bizDate: z.iso.date(), code: z.string().trim().regex(/^[a-fA-F0-9]{10}$/).toUpperCase() }),
+  ]),
   mobile: z.object({ dayId: z.number().int().positive(), enabled: z.boolean() }),
   openDay: z.object({
     bizDate: z.iso.date().optional(),

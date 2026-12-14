@@ -71,6 +71,9 @@ export const api = {
   // 손님
   snapshot: () => request<StoreSnapshot>('GET', `/stores/${STORE_CODE}`),
   reserve: reservationSender(false),
+  cancelOnsite: (id: number) => request<TicketStatusView>('POST', `/admin/tickets/${id}/cancel`, {}, true),
+  cancelByCode: (no: number, bizDate: string, code: string) =>
+    request<TicketStatusView>('POST', `/stores/${STORE_CODE}/tickets/${no}/cancel`, { bizDate, code }),
   cancelTicket: (no: number, bizDate: string, requestKey: string) =>
     request<TicketStatusView>('POST', `/stores/${STORE_CODE}/tickets/${no}/cancel`, { bizDate, requestKey }),
   ticket: (no: number) => request<TicketStatusView>('GET', `/stores/${STORE_CODE}/tickets/${no}`),

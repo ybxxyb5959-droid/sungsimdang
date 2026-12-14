@@ -30,12 +30,21 @@ export default function TicketPage() {
   const key = t && !closed && t.channel === 'MOBILE' && (t.status === 'WAITING' || t.status === 'CALLED')
     ? cancellationKey(t.ticketNo, t.bizDate) : null
 
+  const onsite = t && !closed && t.channel === 'ONSITE' && (t.status === 'WAITING' || t.status === 'CALLED')
+
   async function cancel() {
-    if (!t || !key || busy) return
+    if (!t || (!key && !onsite) || busy) return
+    const code = onsite ? window.prompt('현장 접수 때 받은 취소 코드 10자리를 입력하세요. 코드가 없으면 직원에게 요청하세요.')?.trim() : null
+    if (onsite && !code) return
+    if (code && !/^[a-fA-F0-9]{10}$/.test(code)) {
+      toast('error', '취소 코드 10자리를 확인하세요.')
+      return
+    }
     if (!window.confirm(`${t.ticketNo}번 예약을 취소할까요? 예약한 빵 전체가 재고로 돌아가며 대기번호는 복구할 수 없습니다.`)) return
     setBusy(true)
     try {
-      await api.cancelTicket(t.ticketNo, t.bizDate, key)
+      if (code) await api.cancelByCode(t.ticketNo, t.bizDate, code)
+      else if (key) await api.cancelTicket(t.ticketNo, t.bizDate, key)
       toast('success', '예약이 취소되었습니다.')
     } catch (e) {
       toast('error', e instanceof Error ? e.message : '취소에 실패했습니다.')
@@ -124,7 +133,7 @@ export default function TicketPage() {
             </div>
             <p className="mt-2 text-xs text-brown/70">접수 {timeKST(t.createdAt)} · 호출 {timeKST(t.calledAt)} · 수령 {timeKST(t.completedAt)}</p>
           </section>
-          {key && (
+          {(key || onsite) && (
             <Button variant="danger" className="h-12 w-full" loading={busy} onClick={cancel}>
               예약 취소
             </Button>

@@ -92,6 +92,9 @@ export default function OnsiteTab({ dash, refresh }: { dash: Dashboard; refresh:
         {last ? (
           <>
             <p className="tabular mt-3 text-7xl font-black text-burgundy">{last.ticketNo}</p>
+            {last.cancelCode && <p className="mt-2 rounded-xl bg-cream p-2 text-sm text-brown">
+              취소 코드 <b className="font-mono">{last.cancelCode}</b><br />대기번호와 함께 손님에게 전달하세요.
+            </p>}
             <p className="mt-2 text-sm">앞 대기 <b>{last.waitingAhead}</b>명</p>
             <ul className="mt-3 space-y-1 text-left text-sm">
               {last.items.map((i) => <li key={i.breadId} className="tabular flex justify-between"><span>{i.name} × {i.quantity}</span><span>{won(i.unitPrice * i.quantity)}</span></li>)}

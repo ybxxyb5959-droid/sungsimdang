@@ -60,7 +60,10 @@ docs/                   구성도, 배포 가이드, 발표 자료
 
 ## 예약 취소와 재고 복구
 
-영업 중 대기·호출 상태의 모바일 예약은 예약한 브라우저에서 대기표 하단 **예약 취소**를 눌러 전 품목을 취소할 수 있다. 서버는 영업일, 대기번호, 브라우저에 저장된 요청 키를 확인한다. 이전 버전으로 예약했거나 브라우저 저장소를 지운 경우 요청 키가 없어 직접 취소할 수 없다. 대기번호 조회는 계속 가능하다.
+모바일과 현장 모두 영업 중 대기·호출 상태에서 전체 취소할 수 있다. 수령 완료와 마감 이후에는 취소할 수 없다.
+
+- 현장 접수 시 직원이 발급 화면에 표시된 취소 코드 10자리를 손님에게 대기번호와 함께 전달한다. 손님은 대기번호 조회 후 하단 **예약 취소**에서 코드를 입력한다. 코드가 없거나 업데이트 전 접수한 경우 직원이 본인 확인 후 통합 대기열에서 **예약 취소**를 누른다.
+- 모바일 예약은 예약한 브라우저에서 대기표 하단 **예약 취소**를 눌러 전 품목을 취소할 수 있다. 서버는 영업일, 대기번호, 브라우저에 저장된 요청 키를 확인한다. 이전 버전으로 모바일 예약했거나 브라우저 저장소를 지운 경우 요청 키가 없어 직접 취소할 수 없다. 대기번호 조회는 계속 가능하다.
 
 - 취소 기록과 품목별 예약 수량 차감은 같은 지점 잠금과 트랜잭션에서 처리한다. 중복 요청은 재고를 한 번만 복구한다. 수령 완료와 취소 중 먼저 확정된 상태를 유지한다.
 - 기존 번호와 주문 내역은 보존한다. 취소 건은 진행 중 대기열, 미수령 건수, 예약 금액에서 제외하고 영업 내역에 **예약 취소**로 표시한다.
@@ -111,13 +114,14 @@ cd server && npm test
 |---|---|---|---|
 | GET | `/api/health` | - | 헬스체크 |
 | GET | `/api/stores/:code` | - | 메뉴·잔여수량·대기 현황 |
-| POST | `/api/stores/:code/tickets/:ticketNo/cancel` | 예약 요청 키 | 본문에 `bizDate`, `requestKey` 전달, 전 품목 취소 |
+| POST | `/api/stores/:code/tickets/:ticketNo/cancel` | 예약 키 또는 취소 코드 | `bizDate`와 모바일 `requestKey` 또는 현장 `code`로 전 품목 취소 |
 | POST | `/api/stores/:code/reservations` | 선택 | 예약+대기번호 (토큰 있으면 현장) |
 | GET | `/api/stores/:code/tickets/:no` | - | 대기번호 상태 조회 |
 | POST | `/api/admin/login` | - | 로그인 → JWT |
 | GET | `/api/admin/dashboard` | O | 재고 + 통합 대기열 |
 | PATCH | `/api/admin/tickets/:id/status` | O | `CALLED` / `COMPLETED` |
 | GET/POST | `/api/admin/productions` | O | 생산 이력 / 회차 생산 등록 |
+| POST | `/api/admin/tickets/:id/cancel` | O | 직원의 현장 예약 대리 취소 |
 | PATCH | `/api/admin/business-days/mobile` | O | 현재 영업일의 모바일 예약 변경 `{dayId, enabled}` |
 | GET | `/api/admin/business-days` | O | 영업일 목록 |
 | POST | `/api/admin/business-days/open` · `/close` | O | 영업 시작 / 마감 |

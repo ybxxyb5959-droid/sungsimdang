@@ -24,6 +24,20 @@ export default function QueueTab({ dash, refresh }: { dash: Dashboard; refresh: 
     filter === 'ALL' ? true : filter === 'ACTIVE' ? (t.status === 'WAITING' || t.status === 'CALLED') : t.status === filter)
   const nextWaiting = dash.tickets.find((t) => t.status === 'WAITING')
 
+  async function cancelOnsite(t: Ticket) {
+    if (!window.confirm(`현장 ${t.ticketNo}번 예약 전체를 취소하고 재고를 복구할까요? 취소 후에는 되돌릴 수 없습니다.`)) return
+    setBusyId(t.id)
+    try {
+      await api.cancelOnsite(t.id)
+      toast('success', `현장 ${t.ticketNo}번 예약이 취소되었습니다.`)
+    } catch (e) {
+      toast('error', e instanceof ApiError ? e.message : '예약 취소 실패')
+    } finally {
+      refresh()
+      setBusyId(null)
+    }
+  }
+
   async function change(t: Ticket, status: 'CALLED' | 'COMPLETED') {
     setBusyId(t.id)
     try {
@@ -97,6 +111,11 @@ export default function QueueTab({ dash, refresh }: { dash: Dashboard; refresh: 
                   {t.status === 'CALLED' && (
                     <Button variant="success" className="py-1.5" disabled={!open} loading={busyId === t.id} onClick={() => change(t, 'COMPLETED')}>
                       <CheckCheck className="h-4 w-4" />결제·수령 완료
+                    </Button>
+                  )}
+                  {open && t.channel === 'ONSITE' && (t.status === 'WAITING' || t.status === 'CALLED') && (
+                    <Button variant="danger" className="ml-2 py-1.5" disabled={busyId !== null} onClick={() => cancelOnsite(t)}>
+                      예약 취소
                     </Button>
                   )}
                   {t.status === 'COMPLETED' && <span className="tabular text-xs text-brown/70">{timeKST(t.completedAt)} 수령</span>}

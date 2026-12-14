@@ -79,12 +79,12 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant C as 모바일 대기표
+    participant C as 고객 또는 직원
     participant A as Express
     participant D as RDS MySQL
-    C->>A: 취소 확인 후 영업일, 대기번호, 요청 키 전송
+    C->>A: 취소 요청 및 접수 경로에 맞는 인증 정보 전송
     A->>D: 트랜잭션 시작 및 지점 행 SELECT FOR UPDATE
-    A->>D: 영업일, 모바일 접수, 키와 대기표 일치 확인
+    A->>D: 영업일과 모바일 요청 키 또는 현장 코드·직원 권한 확인
     break 이미 취소된 예약
       A->>D: COMMIT
       A-->>C: 기존 취소 상태 반환
